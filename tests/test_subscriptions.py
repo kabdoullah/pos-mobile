@@ -541,6 +541,30 @@ async def test_return_created_offline_while_subscribed_is_accepted_after_expiry(
     assert response.json()["results"][0]["status"] == "created", response.text
 
 
+async def test_operation_backdated_beyond_grace_uses_current_plan(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    user, store, product = await _setup(db_session, "sub-return-backdated@test.com")
+    await db_session.commit()
+    now = datetime.now(UTC)
+    # Ancienne période payée, terminée depuis longtemps.
+    await _insert_period(
+        db_session, store.id, "starter", now - timedelta(days=90), now - timedelta(days=60)
+    )
+    headers = _headers(user.id, store.id)
+    line = uuid4()
+    sale = _sale_payload([{"id": line, "product_id": product.id, "price": "1000", "quantity": 1}])
+    await _push_sale(client, headers, sale)
+    payload = _return_payload(sale["id"], [(line, 1, "resellable", "1000")])
+    payload["created_at"] = (now - timedelta(days=75)).isoformat()
+
+    response = await client.post(
+        "/api/v1/sync/returns", json={"returns": [payload]}, headers=headers
+    )
+
+    assert response.json()["results"][0]["error_code"] == "plan_required"
+
+
 async def test_free_plan_sales_history_is_limited_to_30_days(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:

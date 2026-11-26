@@ -44,6 +44,11 @@ from app.modules.subscriptions.schemas import (
     SubscriptionStatus,
 )
 
+OFFLINE_GRACE = timedelta(days=7)
+"""Ancienneté maximale de l'heure d'opération envoyée par un appareil hors
+ligne : au-delà, les droits sont ceux d'aujourd'hui (un client modifié ne peut
+pas antidater une opération à une ancienne période payée)."""
+
 PROOF_MAX_SIDE = 1600
 """Côté maximal d'un justificatif : une capture d'écran Wave reste lisible."""
 
@@ -109,7 +114,7 @@ class SubscriptionService:
     async def effective_plan(self, store_id: UUID, at: datetime | None = None) -> Plan:
         """Formule en vigueur à [at] (maintenant par défaut, jamais dans le futur)."""
         now = datetime.now(UTC)
-        moment = now if at is None else min(at, now)
+        moment = now if at is None or at < now - OFFLINE_GRACE else min(at, now)
         best = _best(await self.repo.periods_covering(store_id, moment))
         return Plan(best.plan) if best is not None else Plan.discovery
 

@@ -25,7 +25,7 @@ Contraintes :
 - **Validation admin uniquement.** `POST /admin/payment-requests/{id}/approve|reject`, dans la session admin (ADR-0012). La demande est verrouillée (`SELECT … FOR UPDATE`) : une demande déjà traitée répond 409 `PAYMENT_REQUEST_ALREADY_REVIEWED`. Le commerçant n'a qu'une politique SELECT sur `subscriptions` : même un bug applicatif ne peut pas y insérer depuis une session commerçant. Validation et rejet sont écrits dans `admin_audit_log` dans la même transaction.
 - **Début de période.** Immédiat pour une formule supérieure à la formule en vigueur (pas de prorata) ; sinon à la fin de la dernière période payée (renouvellement anticipé, changement vers une formule inférieure), jamais dans le passé.
 - **Réglages Wave en base.** `subscription_settings` (ligne unique, RLS : lecture pour tous, mise à jour par l'admin seul), modifiable depuis le backoffice (`PUT /admin/subscription-settings`, journalisé). Numéro vide : la souscription est indisponible (409 `SUBSCRIPTIONS_UNAVAILABLE`).
-- **Contrôle serveur des droits.** `SubscriptionService.require(store_id, feature, at)` lève 403 `PLAN_REQUIRED` (`details: {feature, required_plan}`). `at` est l'heure de l'opération pour ce qui est créé hors connexion (retour, mouvement, comptage) : un appareil resté hors ligne n'est pas pénalisé par une expiration survenue avant sa synchro. Contrôles actuels : retours (`POST /sync/returns`, refus `rejected` / `plan_required`), entrées-sorties de caisse, billetterie à l'ouverture et à la clôture. `GET /sales` est limité à 30 jours en Découverte.
+- **Contrôle serveur des droits.** `SubscriptionService.require(store_id, feature, at)` lève 403 `PLAN_REQUIRED` (`details: {feature, required_plan}`). `at` est l'heure de l'opération pour ce qui est créé hors connexion (retour, mouvement, comptage) : un appareil resté hors ligne n'est pas pénalisé par une expiration survenue avant sa synchro. Cette heure n'est crue que sur 7 jours (`OFFLINE_GRACE`) : au-delà, les droits d'aujourd'hui s'appliquent. Contrôles actuels : retours (`POST /sync/returns`, refus `rejected` / `plan_required`), entrées-sorties de caisse, billetterie à l'ouverture et à la clôture. `GET /sales` est limité à 30 jours en Découverte.
 - **Caisse de base gratuite.** Ouvrir et clôturer la caisse reste possible en Découverte, car une vente exige une session ouverte (ADR-0015). Starter débloque la billetterie, les écarts, les entrées-sorties et l'historique des sessions.
 - **Synchronisation pour tous.** La synchro des ventes est au cœur de l'app (ADR-0003) ; « sauvegarde cloud » ne fait pas partie de la grille.
 
@@ -56,7 +56,7 @@ Rejetée : le client est modifiable. L'app filtre pour l'ergonomie, le serveur d
 - Activation non instantanée : dépend de la disponibilité de l'administrateur.
 - Pas de prorata lors d'un passage à une formule supérieure.
 - Les fonctionnalités Business (employés, rôles, rapports avancés) et Starter (dépenses, rapports) qui n'existent pas encore sont déclarées mais sans effet tant qu'elles ne sont pas développées.
-- L'heure d'opération envoyée par un client hors ligne est déclarative (au plus 5 min dans le futur) : un client modifié pourrait antidater une opération à une période où il était abonné. Risque accepté.
+- L'heure d'opération envoyée par un client hors ligne est déclarative : un client modifié peut antidater une opération à une période payée des 7 derniers jours. Risque accepté ; au-delà, refus.
 
 ## Critères qui justifieraient de revisiter cette décision
 
