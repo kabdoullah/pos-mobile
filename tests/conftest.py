@@ -3,7 +3,7 @@
 import asyncio
 import os
 import subprocess
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +22,7 @@ from app.core.security import create_admin_token
 from app.main import app
 from app.modules.admin.dependencies import CurrentAdminId, get_admin_db
 from app.modules.admin.models import PlatformAdmin
+from app.modules.subscriptions.service import SubscriptionService
 from tests.factories import FakeEmailSender
 
 _TEST_DB_URL = settings.database_url.rsplit("/", 1)[0] + "/pos_test"
@@ -30,6 +31,8 @@ _BACKEND_DIR = Path(__file__).parent.parent
 
 # Tables dans l'ordre pour TRUNCATE (enfants avant parents)
 _ALL_TABLES = (
+    "subscriptions",
+    "payment_requests",
     "product_images",
     "store_logos",
     "stock_movements",
@@ -106,6 +109,29 @@ async def _migrate_test_db() -> None:
 def anyio_backend() -> str:
     """Force le backend asyncio pour les tests."""
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def _all_plan_features(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Lève les restrictions de formule (ADR-0017) pour les tests antérieurs aux abonnements.
+
+    Les tests marqués `real_plans` exercent les vraies règles de formule.
+    """
+    if request.node.get_closest_marker("real_plans") is not None:
+        yield
+        return
+
+    async def _allow(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    async def _unlimited(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    with (
+        patch.object(SubscriptionService, "require", _allow),
+        patch.object(SubscriptionService, "history_start", _unlimited),
+    ):
+        yield
 
 
 @pytest.fixture(autouse=True)

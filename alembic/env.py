@@ -21,6 +21,7 @@ from app.modules.inventory import models as inventory_models
 from app.modules.returns import models as returns_models
 from app.modules.sales import models as sales_models
 from app.modules.stores import models as stores_models
+from app.modules.subscriptions import models as subscriptions_models
 
 config = context.config
 _clean_url, _ssl_connect_args = _asyncpg_url_and_ssl(settings.database_url)

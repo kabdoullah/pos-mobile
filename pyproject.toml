@@ -119,6 +119,9 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_functions = ["test_*"]
+markers = [
+    "real_plans: applique les vraies restrictions de formule (ADR-0017)",
+]
 addopts = [
     "-v",
     "--strict-markers",

@@ -1,0 +1,338 @@
+"""Logique métier des abonnements (ADR-0017).
+
+Aucun statut n'est stocké : la formule effective et le statut se calculent à
+partir des périodes (`subscriptions`) et de la dernière demande. L'expiration
+est donc automatique, sans tâche planifiée, et ne touche à aucune donnée.
+"""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import (
+    ConflictError,
+    NotFoundError,
+    PlanRequiredError,
+    ValidationError,
+)
+from app.core.images import normalize_image
+from app.modules.subscriptions.models import PaymentRequest, Subscription, SubscriptionSettings
+from app.modules.subscriptions.plans import (
+    FREE_HISTORY_DAYS,
+    PLANS,
+    Feature,
+    Plan,
+    add_one_month,
+    required_plan,
+)
+from app.modules.subscriptions.repository import SubscriptionRepository
+from app.modules.subscriptions.schemas import (
+    AdminPaymentRequestItem,
+    AdminPaymentRequestPage,
+    MySubscriptionResponse,
+    PaymentInstructions,
+    PaymentRequestCreate,
+    PaymentRequestResponse,
+    PlanResponse,
+    PlansResponse,
+    SubscriptionHistoryResponse,
+    SubscriptionPeriodResponse,
+    SubscriptionSettingsUpdate,
+    SubscriptionStatus,
+)
+
+PROOF_MAX_SIDE = 1600
+"""Côté maximal d'un justificatif : une capture d'écran Wave reste lisible."""
+
+
+class SubscriptionsUnavailableError(ConflictError):
+    """Numéro Wave de réception non configuré : aucune souscription possible."""
+
+    code = "SUBSCRIPTIONS_UNAVAILABLE"
+
+
+class PaymentRequestPendingError(ConflictError):
+    """Une demande attend déjà une validation."""
+
+    code = "PAYMENT_REQUEST_PENDING"
+
+
+class WaveReferenceUsedError(ConflictError):
+    """Référence Wave déjà utilisée par une autre demande."""
+
+    code = "WAVE_REFERENCE_ALREADY_USED"
+
+
+class PaymentRequestReviewedError(ConflictError):
+    """Demande déjà validée ou rejetée."""
+
+    code = "PAYMENT_REQUEST_ALREADY_REVIEWED"
+
+
+def _request_response(request: PaymentRequest) -> PaymentRequestResponse:
+    return PaymentRequestResponse(
+        id=request.id,
+        plan=Plan(request.plan),
+        amount_fcfa=request.amount_fcfa,
+        sender_phone=request.sender_phone,
+        wave_reference=request.wave_reference,
+        paid_on=request.paid_on,
+        status=request.status,
+        rejection_reason=request.rejection_reason,
+        has_proof=request.proof_sha256 is not None,
+        created_at=request.created_at,
+        reviewed_at=request.reviewed_at,
+    )
+
+
+def _best(periods: list[Subscription]) -> Subscription | None:
+    """Période de plus haut rang parmi [periods] (la plus tardive à rang égal)."""
+    return max(
+        periods,
+        key=lambda p: (PLANS[Plan(p.plan)].rank, p.expires_at),
+        default=None,
+    )
+
+
+class SubscriptionService:
+    """Formules, droits, demandes de paiement et validation admin."""
+
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+        self.repo = SubscriptionRepository(db)
+
+    # ------------------------------------------------------------ droits
+
+    async def effective_plan(self, store_id: UUID, at: datetime | None = None) -> Plan:
+        """Formule en vigueur à [at] (maintenant par défaut, jamais dans le futur)."""
+        now = datetime.now(UTC)
+        moment = now if at is None else min(at, now)
+        best = _best(await self.repo.periods_covering(store_id, moment))
+        return Plan(best.plan) if best is not None else Plan.discovery
+
+    async def require(self, store_id: UUID, feature: Feature, at: datetime | None = None) -> None:
+        """Lève PlanRequiredError si [feature] n'était pas incluse à [at].
+
+        [at] est l'heure de l'opération pour les données créées hors connexion :
+        un appareil resté hors ligne n'est pas pénalisé par une expiration
+        survenue avant sa synchro.
+        """
+        plan = await self.effective_plan(store_id, at)
+        if feature not in PLANS[plan].features:
+            raise PlanRequiredError(feature.value, required_plan(feature).value)
+
+    async def history_start(self, store_id: UUID) -> datetime | None:
+        """Date la plus ancienne consultable, ou None si l'historique est illimité."""
+        plan = await self.effective_plan(store_id)
+        if Feature.unlimited_history in PLANS[plan].features:
+            return None
+        return datetime.now(UTC) - timedelta(days=FREE_HISTORY_DAYS)
+
+    # ------------------------------------------------------------ commerçant
+
+    async def get_plans(self) -> PlansResponse:
+        """Formules et instructions de paiement Wave."""
+        settings = await self.repo.get_settings()
+        return PlansResponse(
+            plans=[
+                PlanResponse(
+                    plan=spec.plan,
+                    name=spec.name,
+                    price_fcfa=spec.price_fcfa,
+                    features=sorted(spec.features),
+                    highlights=list(spec.highlights),
+                )
+                for spec in sorted(PLANS.values(), key=lambda s: s.rank)
+            ],
+            payment=PaymentInstructions(
+                available=settings.wave_receiver_phone is not None,
+                wave_receiver_phone=settings.wave_receiver_phone,
+                wave_receiver_name=settings.wave_receiver_name,
+            ),
+            free_history_days=FREE_HISTORY_DAYS,
+        )
+
+    async def get_mine(self, store_id: UUID) -> MySubscriptionResponse:
+        """Formule effective, statut, échéance et dernière demande."""
+        now = datetime.now(UTC)
+        current = _best(await self.repo.periods_covering(store_id, now))
+        periods = await self.repo.list_periods(store_id)
+        requests = await self.repo.list_requests(store_id)
+        latest = requests[0] if requests else None
+
+        if current is not None:
+            status = SubscriptionStatus.active
+        elif latest is not None and latest.status == "pending":
+            status = SubscriptionStatus.pending
+        elif latest is not None and latest.status == "rejected":
+            status = SubscriptionStatus.rejected
+        elif periods:
+            status = SubscriptionStatus.expired
+        else:
+            status = SubscriptionStatus.free
+
+        plan = Plan(current.plan) if current is not None else Plan.discovery
+        spec = PLANS[plan]
+        return MySubscriptionResponse(
+            plan=plan,
+            status=status,
+            starts_at=current.starts_at if current else None,
+            expires_at=current.expires_at if current else None,
+            paid_until=periods[0].expires_at if periods and periods[0].expires_at > now else None,
+            features=sorted(spec.features),
+            history_days=None if Feature.unlimited_history in spec.features else FREE_HISTORY_DAYS,
+            latest_request=_request_response(latest) if latest else None,
+            server_time=now,
+        )
+
+    async def get_history(self, store_id: UUID) -> SubscriptionHistoryResponse:
+        """Toutes les périodes et demandes de la boutique."""
+        return SubscriptionHistoryResponse(
+            periods=[
+                SubscriptionPeriodResponse.model_validate(p)
+                for p in await self.repo.list_periods(store_id)
+            ],
+            requests=[_request_response(r) for r in await self.repo.list_requests(store_id)],
+        )
+
+    async def create_request(
+        self,
+        store_id: UUID,
+        user_id: UUID,
+        payload: PaymentRequestCreate,
+        proof: bytes | None,
+    ) -> PaymentRequestResponse:
+        """Enregistre une demande ; le montant doit être le prix serveur de la formule."""
+        settings = await self.repo.get_settings()
+        if settings.wave_receiver_phone is None:
+            raise SubscriptionsUnavailableError("Subscriptions are not available yet.")
+        price = PLANS[Plan(payload.plan)].price_fcfa
+        if payload.amount_fcfa != price:
+            raise ValidationError(
+                f"Amount must be {price} FCFA for this plan.", field="amount_fcfa"
+            )
+        if await self.repo.has_pending_request(store_id):
+            raise PaymentRequestPendingError("A payment request is already pending.")
+
+        request = PaymentRequest(
+            store_id=store_id,
+            user_id=user_id,
+            plan=Plan(payload.plan).value,
+            amount_fcfa=price,
+            sender_phone=payload.sender_phone,
+            wave_reference=payload.wave_reference,
+            paid_on=payload.paid_on,
+            status="pending",
+        )
+        if proof:
+            image = normalize_image(proof, max_width=PROOF_MAX_SIDE, max_height=PROOF_MAX_SIDE)
+            request.proof_content = image.content
+            request.proof_content_type = image.content_type
+            request.proof_sha256 = image.sha256
+
+        try:
+            async with self.db.begin_nested():
+                self.db.add(request)
+                await self.db.flush()
+        except IntegrityError as exc:
+            # Les autres boutiques sont masquées par le RLS : l'index unique est
+            # le seul contrôle fiable des références Wave et de la demande unique.
+            if "uq_payment_requests_wave_reference" in str(exc.orig):
+                raise WaveReferenceUsedError(
+                    "This Wave reference was already used.", field="wave_reference"
+                ) from exc
+            if "uq_payment_requests_one_pending" in str(exc.orig):
+                raise PaymentRequestPendingError("A payment request is already pending.") from exc
+            raise
+        await self.db.refresh(request)
+        return _request_response(request)
+
+    async def get_proof(self, request_id: UUID) -> tuple[bytes, str, str]:
+        """Justificatif d'une demande visible (RLS), ou NotFoundError."""
+        proof = await self.repo.get_proof(request_id)
+        if proof is None:
+            raise NotFoundError("Payment proof not found.")
+        return proof
+
+    # ------------------------------------------------------------ admin
+
+    async def get_settings(self) -> SubscriptionSettings:
+        """Réglages de paiement."""
+        return await self.repo.get_settings()
+
+    async def update_settings(self, payload: SubscriptionSettingsUpdate) -> SubscriptionSettings:
+        """Met à jour le numéro et le nom Wave (session admin)."""
+        settings = await self.repo.get_settings()
+        settings.wave_receiver_phone = payload.wave_receiver_phone
+        settings.wave_receiver_name = payload.wave_receiver_name
+        await self.db.flush()
+        await self.db.refresh(settings)
+        return settings
+
+    async def list_requests_admin(
+        self, *, status: str | None, limit: int, offset: int
+    ) -> AdminPaymentRequestPage:
+        """Demandes de toutes les boutiques."""
+        rows, total = await self.repo.admin_list_requests(status=status, limit=limit, offset=offset)
+        return AdminPaymentRequestPage(
+            items=[AdminPaymentRequestItem.model_validate(row) for row in rows], total=total
+        )
+
+    async def _lock_pending(self, request_id: UUID) -> PaymentRequest:
+        request = await self.repo.get_request(request_id, for_update=True)
+        if request is None:
+            raise NotFoundError("Payment request not found.")
+        if request.status != "pending":
+            raise PaymentRequestReviewedError("Payment request was already reviewed.")
+        return request
+
+    async def approve(
+        self, request_id: UUID, admin_id: UUID
+    ) -> tuple[PaymentRequest, Subscription]:
+        """Valide une demande et crée la période d'un mois, dans la transaction courante.
+
+        Début : immédiat pour une formule supérieure à la formule en vigueur ;
+        sinon à la fin de la dernière période payée (renouvellement anticipé),
+        sans jamais être dans le passé. Pas de prorata.
+        """
+        request = await self._lock_pending(request_id)
+        now = datetime.now(UTC)
+        plan = Plan(request.plan)
+        current = await self.effective_plan(request.store_id)
+        start = now
+        if PLANS[plan].rank <= PLANS[current].rank:
+            latest = await self.repo.latest_expiry(request.store_id)
+            if latest is not None and latest > now:
+                start = latest
+
+        request.status = "approved"
+        request.reviewed_by_admin_id = admin_id
+        request.reviewed_at = now
+        subscription = Subscription(
+            store_id=request.store_id,
+            plan=plan.value,
+            starts_at=start,
+            expires_at=add_one_month(start),
+            payment_request_id=request.id,
+            activated_by_admin_id=admin_id,
+        )
+        self.db.add(subscription)
+        await self.db.flush()
+        return request, subscription
+
+    async def reject(self, request_id: UUID, admin_id: UUID, reason: str) -> PaymentRequest:
+        """Rejette une demande ; le commerçant pourra en soumettre une nouvelle."""
+        request = await self._lock_pending(request_id)
+        request.status = "rejected"
+        request.rejection_reason = reason.strip()
+        request.reviewed_by_admin_id = admin_id
+        request.reviewed_at = datetime.now(UTC)
+        await self.db.flush()
+        return request
+
+    async def store_owner(self, store_id: UUID) -> dict[str, Any]:
+        """Nom de la boutique et propriétaire, pour le journal admin."""
+        return await self.repo.store_owner(store_id) or {}

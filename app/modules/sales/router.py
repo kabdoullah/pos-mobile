@@ -15,6 +15,7 @@ from app.modules.sales.receipt_pdf import build_receipt_pdf
 from app.modules.sales.schemas import DailySalesSummary, SaleCreate, SaleResponse
 from app.modules.sales.service import SaleService
 from app.modules.stores.service import StoreService
+from app.modules.subscriptions.service import SubscriptionService
 
 router = APIRouter()
 
@@ -58,7 +59,13 @@ async def list_sales(
     date_from: datetime | None = Query(None),
     date_to: datetime | None = Query(None),
 ) -> CursorPage[SaleResponse]:
-    """Liste paginée des ventes de la boutique, triées par date décroissante."""
+    """Liste paginée des ventes de la boutique, triées par date décroissante.
+
+    Formule gratuite : limitée aux 30 derniers jours (ADR-0017).
+    """
+    floor = await SubscriptionService(db).history_start(store_id)
+    if floor is not None and (date_from is None or date_from < floor):
+        date_from = floor
     return await SaleService(db).list_sales(
         store_id=store_id, cursor=cursor, limit=limit, date_from=date_from, date_to=date_to
     )

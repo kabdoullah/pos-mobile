@@ -390,6 +390,22 @@ GET    /                                 Bienvenue + version
 
 `/health` renvoie `{"status": "ok", "version": "…", "min_app_build": 0}`. `min_app_build` vient de la variable `MIN_APP_BUILD` (versionCode Android, 0 par défaut = aucun blocage) : l'app mobile dont le numéro de build est inférieur affiche un dialogue de mise à jour obligatoire. Ne la relever qu'**après** la publication du build correspondant sur le Play Store.
 
+### Abonnements (ADR-0017)
+
+Commerçant (`/api/v1/subscriptions`, jeton commerçant) :
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | `/plans` | Formules (prix FCFA entiers, fonctionnalités) et instructions Wave (`payment.available` faux tant que le numéro n'est pas réglé) |
+| GET | `/me` | Formule effective, `status` (`free`, `pending`, `active`, `rejected`, `expired`), `expires_at`, `paid_until`, `features`, `history_days`, `latest_request` |
+| GET | `/me/history` | Périodes et demandes |
+| POST | `/requests` | Multipart : `plan`, `amount_fcfa`, `sender_phone` (E.164), `paid_on`, `wave_reference?`, `proof?` (image). 201 ; 409 `SUBSCRIPTIONS_UNAVAILABLE`, `PAYMENT_REQUEST_PENDING`, `WAVE_REFERENCE_ALREADY_USED` ; 422 si le montant n'est pas le prix |
+| GET | `/requests/{id}/proof` | Justificatif WebP |
+
+Admin (`/api/v1/admin`, jeton admin) : `GET /payment-requests?status=pending|approved|rejected`, `GET /payment-requests/{id}/proof`, `POST /payment-requests/{id}/approve`, `POST /payment-requests/{id}/reject` (`{"reason"}`), `GET|PUT /subscription-settings` (`wave_receiver_phone`, `wave_receiver_name`). 409 `PAYMENT_REQUEST_ALREADY_REVIEWED` sur une demande déjà traitée.
+
+Fonctionnalité hors formule : 403 `PLAN_REQUIRED`, `details: {"feature", "required_plan"}` (entrées-sorties de caisse, billetterie). Retour synchronisé hors formule : `rejected`, `error_code: "plan_required"`. `GET /sales` : 30 derniers jours en Découverte.
+
 ## Rate limiting
 
 Implémenté dans `app/core/rate_limit.py` (fenêtre glissante, en mémoire) et appliqué dans `app/modules/auth/router.py`.

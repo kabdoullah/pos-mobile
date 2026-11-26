@@ -1,0 +1,65 @@
+# ADR-0017 : Abonnements avec paiement Wave manuel
+
+## Statut
+
+Accepté — 26 novembre 2026
+
+## Contexte
+
+Ma Caisse passe à trois formules : Découverte (gratuite), Starter (2 000 FCFA/mois), Business (4 000 FCFA/mois). Aucune passerelle de paiement n'est intégrée : le commerçant envoie l'argent depuis son application Wave, puis demande la validation dans Ma Caisse. Un administrateur vérifie le transfert et active la formule.
+
+Contraintes :
+
+- le client ne doit jamais pouvoir activer lui-même une formule ;
+- une même transaction Wave ne doit jamais activer deux abonnements ;
+- l'app fonctionne hors connexion : une restriction ne doit pas faire perdre une opération légitime faite hors ligne ;
+- Render gratuit : pas de tâche planifiée fiable pour faire expirer les abonnements ;
+- le numéro Wave de réception doit changer sans redéploiement.
+
+## Décision
+
+- **Grille dans le code, une seule source.** `app/modules/subscriptions/plans.py` définit `Plan`, `Feature`, prix (entiers FCFA), rang et fonctionnalités. `GET /subscriptions/plans` l'expose ; l'app n'en garde aucune copie, elle ne connaît que les clés `Feature`.
+- **Statut calculé, jamais stocké.** `subscriptions` contient une ligne immuable par période payée (`starts_at`, `expires_at` = même jour le mois suivant). La formule effective à un instant est celle de plus haut rang parmi les périodes qui le couvrent, sinon Découverte. L'expiration est donc automatique, sans tâche planifiée, et ne supprime aucune donnée. Le statut affiché (`free`, `pending`, `active`, `rejected`, `expired`) combine la période en cours et la dernière demande.
+- **Demande de paiement** (`payment_requests`, RLS tenant) : formule, montant, numéro de l'expéditeur, référence Wave facultative, date du paiement, justificatif facultatif (ré-encodé en WebP sans métadonnées, stocké en base comme les logos). Le serveur refuse un montant différent du prix de la formule. Une seule demande `pending` par boutique (index unique partiel).
+- **Doublons.** Index unique sur `lower(wave_reference)` pour les demandes non rejetées, toutes boutiques confondues : une référence rejetée (faute de frappe) peut être resoumise. `subscriptions.payment_request_id` est unique : une demande n'active qu'une période.
+- **Validation admin uniquement.** `POST /admin/payment-requests/{id}/approve|reject`, dans la session admin (ADR-0012). La demande est verrouillée (`SELECT … FOR UPDATE`) : une demande déjà traitée répond 409 `PAYMENT_REQUEST_ALREADY_REVIEWED`. Le commerçant n'a qu'une politique SELECT sur `subscriptions` : même un bug applicatif ne peut pas y insérer depuis une session commerçant. Validation et rejet sont écrits dans `admin_audit_log` dans la même transaction.
+- **Début de période.** Immédiat pour une formule supérieure à la formule en vigueur (pas de prorata) ; sinon à la fin de la dernière période payée (renouvellement anticipé, changement vers une formule inférieure), jamais dans le passé.
+- **Réglages Wave en base.** `subscription_settings` (ligne unique, RLS : lecture pour tous, mise à jour par l'admin seul), modifiable depuis le backoffice (`PUT /admin/subscription-settings`, journalisé). Numéro vide : la souscription est indisponible (409 `SUBSCRIPTIONS_UNAVAILABLE`).
+- **Contrôle serveur des droits.** `SubscriptionService.require(store_id, feature, at)` lève 403 `PLAN_REQUIRED` (`details: {feature, required_plan}`). `at` est l'heure de l'opération pour ce qui est créé hors connexion (retour, mouvement, comptage) : un appareil resté hors ligne n'est pas pénalisé par une expiration survenue avant sa synchro. Contrôles actuels : retours (`POST /sync/returns`, refus `rejected` / `plan_required`), entrées-sorties de caisse, billetterie à l'ouverture et à la clôture. `GET /sales` est limité à 30 jours en Découverte.
+- **Caisse de base gratuite.** Ouvrir et clôturer la caisse reste possible en Découverte, car une vente exige une session ouverte (ADR-0015). Starter débloque la billetterie, les écarts, les entrées-sorties et l'historique des sessions.
+- **Synchronisation pour tous.** La synchro des ventes est au cœur de l'app (ADR-0003) ; « sauvegarde cloud » ne fait pas partie de la grille.
+
+## Alternatives considérées
+
+### Statut stocké et tâche d'expiration
+
+Rejetée : Render gratuit n'a pas de cron fiable, et un statut stocké peut diverger des périodes.
+
+### Passerelle de paiement (Wave Checkout, mobile money)
+
+Écartée pour l'instant à la demande du produit. La table `payment_requests` pourra recevoir des demandes validées automatiquement plus tard.
+
+### Contrôle des droits côté app seulement
+
+Rejetée : le client est modifiable. L'app filtre pour l'ergonomie, le serveur décide.
+
+## Conséquences
+
+### Positives
+
+- Aucune migration de données : toutes les boutiques existantes sont en Découverte.
+- Historique complet et immuable des périodes et des décisions admin.
+- Le numéro Wave change sans déploiement.
+
+### Négatives
+
+- Activation non instantanée : dépend de la disponibilité de l'administrateur.
+- Pas de prorata lors d'un passage à une formule supérieure.
+- Les fonctionnalités Business (employés, rôles, rapports avancés) et Starter (dépenses, rapports) qui n'existent pas encore sont déclarées mais sans effet tant qu'elles ne sont pas développées.
+- L'heure d'opération envoyée par un client hors ligne est déclarative (au plus 5 min dans le futur) : un client modifié pourrait antidater une opération à une période où il était abonné. Risque accepté.
+
+## Critères qui justifieraient de revisiter cette décision
+
+- Volume de demandes trop élevé pour une validation manuelle.
+- Intégration d'une passerelle de paiement.
+- Besoin de prorata ou de facturation annuelle.

@@ -83,7 +83,15 @@ class PasswordResetLinkResponse(BaseModel):
     expires_at: datetime
 
 
-AuditAction = Literal["login", "store_suspended", "store_reactivated", "user_password_reset_link"]
+AuditAction = Literal[
+    "login",
+    "store_suspended",
+    "store_reactivated",
+    "user_password_reset_link",
+    "payment_approved",
+    "payment_rejected",
+    "subscription_settings_updated",
+]
 
 
 class AuditEntry(BaseModel):

@@ -63,7 +63,8 @@ class AdminAuditLogEntry(Base):
     __table_args__ = (
         CheckConstraint(
             "action IN ('login', 'store_suspended', 'store_reactivated', "
-            "'user_password_reset_link')",
+            "'user_password_reset_link', 'payment_approved', 'payment_rejected', "
+            "'subscription_settings_updated')",
             name="chk_admin_audit_log_action",
         ),
     )

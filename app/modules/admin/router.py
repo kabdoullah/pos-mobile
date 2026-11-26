@@ -3,12 +3,20 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Header, Query, Response, status
 
 from app.core.db import DbSession
+from app.core.images import image_response
 from app.modules.admin import schemas
 from app.modules.admin.dependencies import AdminDbSession, CurrentAdminId
 from app.modules.admin.service import AdminService
+from app.modules.subscriptions.schemas import (
+    AdminPaymentRequestItem,
+    AdminPaymentRequestPage,
+    RejectPaymentRequest,
+    SubscriptionSettingsResponse,
+    SubscriptionSettingsUpdate,
+)
 
 router = APIRouter()
 
@@ -165,3 +173,99 @@ async def list_audit_log(
 ) -> schemas.AuditPage:
     """Connexions, suspensions, réactivations et liens de reset, du plus récent au plus ancien."""
     return await AdminService(db).list_audit(store_id=store_id, limit=limit, offset=offset)
+
+
+# ---------------------------------------------------------------- abonnements
+
+
+@router.get(
+    "/payment-requests",
+    response_model=AdminPaymentRequestPage,
+    status_code=status.HTTP_200_OK,
+    summary="Demandes de paiement Wave",
+)
+async def list_payment_requests(
+    db: AdminDbSession,
+    request_status: Annotated[
+        Literal["pending", "approved", "rejected"] | None, Query(alias="status")
+    ] = "pending",
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> AdminPaymentRequestPage:
+    """Demandes de toutes les boutiques ; en attente, les plus anciennes d'abord."""
+    return await AdminService(db).list_payment_requests(
+        status=request_status, limit=limit, offset=offset
+    )
+
+
+@router.get(
+    "/payment-requests/{request_id}/proof",
+    status_code=status.HTTP_200_OK,
+    response_class=Response,
+    summary="Justificatif d'une demande de paiement",
+)
+async def get_payment_request_proof(
+    request_id: UUID,
+    db: AdminDbSession,
+    if_none_match: Annotated[str | None, Header()] = None,
+) -> Response:
+    """Image WebP du justificatif, 404 si la demande n'en a pas."""
+    content, content_type, sha256 = await AdminService(db).get_payment_proof(request_id)
+    return image_response(content, content_type, sha256, if_none_match)
+
+
+@router.post(
+    "/payment-requests/{request_id}/approve",
+    response_model=AdminPaymentRequestItem,
+    status_code=status.HTTP_200_OK,
+    responses={status.HTTP_409_CONFLICT: {"description": "PAYMENT_REQUEST_ALREADY_REVIEWED"}},
+    summary="Valider un paiement et activer la formule",
+)
+async def approve_payment_request(
+    request_id: UUID, db: AdminDbSession, admin_id: CurrentAdminId
+) -> AdminPaymentRequestItem:
+    """Active la formule pour un mois (après la période payée en cours si renouvellement)."""
+    return await AdminService(db).review_payment_request(request_id, admin_id, approve=True)
+
+
+@router.post(
+    "/payment-requests/{request_id}/reject",
+    response_model=AdminPaymentRequestItem,
+    status_code=status.HTTP_200_OK,
+    responses={status.HTTP_409_CONFLICT: {"description": "PAYMENT_REQUEST_ALREADY_REVIEWED"}},
+    summary="Rejeter un paiement",
+)
+async def reject_payment_request(
+    request_id: UUID,
+    payload: RejectPaymentRequest,
+    db: AdminDbSession,
+    admin_id: CurrentAdminId,
+) -> AdminPaymentRequestItem:
+    """Rejette la demande avec un motif montré au commerçant."""
+    return await AdminService(db).review_payment_request(
+        request_id, admin_id, approve=False, reason=payload.reason
+    )
+
+
+@router.get(
+    "/subscription-settings",
+    response_model=SubscriptionSettingsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Réglages de paiement Wave",
+)
+async def get_subscription_settings(db: AdminDbSession) -> SubscriptionSettingsResponse:
+    """Numéro et nom du compte Wave qui reçoit les paiements."""
+    return await AdminService(db).get_subscription_settings()
+
+
+@router.put(
+    "/subscription-settings",
+    response_model=SubscriptionSettingsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Modifier les réglages de paiement Wave",
+)
+async def update_subscription_settings(
+    payload: SubscriptionSettingsUpdate, db: AdminDbSession, admin_id: CurrentAdminId
+) -> SubscriptionSettingsResponse:
+    """Numéro vide : la souscription est suspendue dans l'app. Journalisé."""
+    return await AdminService(db).update_subscription_settings(payload, admin_id)
