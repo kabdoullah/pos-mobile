@@ -55,11 +55,13 @@ sudo cp ~/.ssh/authorized_keys /home/pos/.ssh/
 sudo chown -R pos:pos /home/pos/.ssh
 sudo chmod 700 /home/pos/.ssh && sudo chmod 600 /home/pos/.ssh/authorized_keys
 
-# 3. SSH : pas de root, pas de mot de passe (tester `ssh pos@<IP_VPS>` dans un
-#    autre terminal AVANT de fermer cette session)
-sudo sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin no/' /etc/ssh/sshd_config
-sudo sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
-sudo systemctl restart ssh
+# 3. SSH : pas de root, pas de mot de passe. Un fichier de sshd_config.d lu en
+#    premier, car l'image cloud contient 50-cloud-init.conf qui peut réactiver les
+#    mots de passe (sshd garde la première valeur lue). Tester `ssh pos@<IP_VPS>`
+#    dans un autre terminal AVANT de fermer cette session.
+printf 'PermitRootLogin no\nPasswordAuthentication no\n' | sudo tee /etc/ssh/sshd_config.d/00-hardening.conf
+sudo sshd -t && sudo systemctl restart ssh
+sudo sshd -T | grep -Ei '^(permitrootlogin|passwordauthentication)'   # doit afficher « no » deux fois
 
 # 4. Pare-feu : 22, 80, 443 uniquement
 sudo ufw default deny incoming
@@ -123,6 +125,7 @@ Puis mettre en place les sauvegardes (section [Backups et restauration](#backups
 - **Caddy n'obtient pas de certificat** (`docker compose logs caddy` : erreurs ACME) : `dig +short <DOMAINE>` doit renvoyer `<IP_VPS>` (sinon corriger l'IP sur DuckDNS) et le port 80 doit être joignable depuis Internet (`sudo ufw status`, pare-feu réseau OVH désactivé ou ouvert sur 80/443). Caddy réessaie seul ; `docker compose restart caddy` pour forcer.
 - **`docker compose` refuse de démarrer : « … manquant dans .env »** : la variable citée (`POSTGRES_PASSWORD`, `POS_APP_PASSWORD` ou `API_DOMAIN`) est absente de `.env`.
 - **L'API redémarre en boucle avec `password authentication failed`** : les mots de passe de `DATABASE_URL` / `MIGRATION_DATABASE_URL` ne correspondent pas à `POS_APP_PASSWORD` / `POSTGRES_PASSWORD`. Attention : ces deux variables ne sont lues qu'à la création du volume. Pour changer un mot de passe ensuite : `docker compose exec postgres psql -U pos -c "ALTER ROLE pos_app PASSWORD '…'"`.
+- **L'API redémarre en boucle avec `UnsafeDbRoleError`** : `DATABASE_URL` utilise un rôle qui contourne la RLS (superutilisateur, BYPASSRLS ou propriétaire des tables, typiquement `pos`). L'API refuse de démarrer en staging/production dans ce cas : mettre `pos_app` dans `DATABASE_URL`.
 - **`permission denied for table …` dans les logs de l'API** : rejouer `docker compose exec postgres bash /docker-entrypoint-initdb.d/10-create-app-role.sh` puis `scripts/check-db-roles.sh`.
 - **API renvoie 502** : `docker compose ps` et `docker compose logs api` (Caddy attend que l'API soit `healthy`).
 
@@ -230,7 +233,8 @@ Sur Backblaze, dans les réglages du bucket `pos-backups` : règle de cycle de v
 mkdir -p ~/backups
 scripts/backup-now.sh
 
-# Cron quotidien à 02:00 UTC (= heure d'Abidjan)
+# Cron quotidien à 02:00 UTC (= heure d'Abidjan) ; vérifier que le VPS est en UTC
+timedatectl | grep "Time zone"       # doit afficher Etc/UTC
 echo '0 2 * * * pos /home/pos/pos-mobile/scripts/backup-daily.sh >> /home/pos/backups/backup.log 2>&1' \
   | sudo tee /etc/cron.d/pos-backup
 ```
@@ -262,7 +266,8 @@ docker compose stop api
 
 # 3. Restaurer dans une base temporaire (on ne touche pas la prod directement)
 docker compose exec postgres createdb -U pos pos_restore
-docker compose exec -T postgres pg_restore -U pos -d pos_restore --no-owner < ~/restore/pos.dump
+docker compose exec -T postgres pg_restore -U pos -d pos_restore --no-owner \
+  --exit-on-error --single-transaction < ~/restore/pos.dump   # tout ou rien
 
 # 4. Vérifier les données
 docker compose exec postgres psql -U pos pos_restore -c "SELECT COUNT(*) FROM stores;"
@@ -286,7 +291,7 @@ shred -u ~/restore/pos.dump
 
 ### Test de restauration mensuel
 
-**Obligatoire** : tester la restauration une fois par mois (étapes 1 à 4 suffisent, dans `pos_restore`, puis `dropdb`). Un backup non testé n'est pas un backup. Noter chaque test dans un journal.
+**Obligatoire** : tester la restauration une fois par mois, **sans arrêter l'API** : étapes 1, 3 et 4 uniquement (pas l'étape 2), puis `docker compose exec postgres dropdb -U pos pos_restore` et `shred -u ~/restore/pos.dump` sur les deux machines. Un backup non testé n'est pas un backup. Noter chaque test dans un journal.
 
 ## Monitoring et alerting
 

@@ -70,6 +70,48 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             await session.close()
 
 
+class UnsafeDbRoleError(RuntimeError):
+    """Le rôle de connexion de l'API contourne la RLS : démarrage refusé."""
+
+
+async def assert_rls_enforced_role(db: AsyncSession) -> None:
+    """Vérifie que le rôle courant est soumis à la RLS (ADR-0002, ADR-0018).
+
+    Un superutilisateur, un rôle BYPASSRLS ou le propriétaire d'une table
+    verrait les données de toutes les boutiques sans aucune erreur. L'API doit
+    se connecter en `pos_app` ; les migrations utilisent MIGRATION_DATABASE_URL.
+    """
+    row = (
+        await db.execute(
+            text(
+                "SELECT current_user, r.rolsuper OR r.rolbypassrls, "
+                "EXISTS (SELECT FROM pg_tables WHERE schemaname = 'public' "
+                "AND tableowner = current_user) "
+                "FROM pg_roles r WHERE r.rolname = current_user"
+            )
+        )
+    ).one()
+    role, bypasses_rls, owns_tables = row
+    if bypasses_rls:
+        raise UnsafeDbRoleError(
+            f"Le rôle {role} est superutilisateur ou BYPASSRLS : la RLS serait ignorée. "
+            "DATABASE_URL doit utiliser pos_app (voir docs/runbook.md)."
+        )
+    if owns_tables:
+        raise UnsafeDbRoleError(
+            f"Le rôle {role} est propriétaire de tables : DATABASE_URL doit utiliser "
+            "pos_app (voir docs/runbook.md)."
+        )
+
+
+async def check_db_role_on_startup() -> None:
+    """En staging/production, refuse de démarrer avec un rôle qui contourne la RLS."""
+    if settings.environment not in ("staging", "production"):
+        return
+    async with AsyncSessionLocal() as session:
+        await assert_rls_enforced_role(session)
+
+
 async def assert_store_active(db: AsyncSession, store_id: UUID) -> None:
     """Lève StoreSuspendedError si la boutique est suspendue.
 
