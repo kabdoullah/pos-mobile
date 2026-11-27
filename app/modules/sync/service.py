@@ -7,6 +7,7 @@ from uuid import UUID
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import PlanRequiredError
 from app.core.pagination import decode_cursor, encode_cursor
 from app.modules.cash_register.service import CashSessionService
 from app.modules.catalog.models import Category, Product
@@ -19,6 +20,8 @@ from app.modules.returns.schemas import SaleReturnResponse
 from app.modules.returns.service import ReturnService
 from app.modules.sales.schemas import SaleResponse
 from app.modules.sales.service import SaleService
+from app.modules.subscriptions.plans import Feature
+from app.modules.subscriptions.service import SubscriptionService
 from app.modules.sync.repository import SyncRepository
 from app.modules.sync.schemas import (
     CategorySyncRequest,
@@ -84,6 +87,7 @@ class SyncService:
         self.return_service = ReturnService(db)
         self.sync_repo = SyncRepository(db)
         self.inventory_service = InventoryService(db)
+        self.subscriptions = SubscriptionService(db)
         self.cash_session_service = CashSessionService(db)
 
     async def _cash_session_missing(self, cash_session_id: UUID | None) -> bool:
@@ -153,6 +157,10 @@ class SyncService:
         results: list[ReturnSyncResult] = []
         for return_payload in payload.returns:
             try:
+                # Hors savepoint : un refus de formule est définitif, pas réessayable.
+                await self.subscriptions.require(
+                    store_id, Feature.returns, return_payload.created_at
+                )
                 async with self.db.begin_nested():
                     if await self._cash_session_missing(return_payload.cash_session_id):
                         raise _CashSessionNotFoundError
@@ -177,6 +185,15 @@ class SyncService:
                         id=return_payload.id,
                         status=ReturnSyncResultStatus.failed,
                         error=_CASH_SESSION_NOT_FOUND,
+                    )
+                )
+            except PlanRequiredError:
+                results.append(
+                    ReturnSyncResult(
+                        id=return_payload.id,
+                        status=ReturnSyncResultStatus.rejected,
+                        error_code="plan_required",
+                        error="Customer returns require the Starter plan.",
                     )
                 )
             except ReturnRejectedError as exc:

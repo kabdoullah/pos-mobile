@@ -68,6 +68,18 @@ class StoreSuspendedError(ForbiddenError):
         )
 
 
+class PlanRequiredError(ForbiddenError):
+    """Fonctionnalité réservée à une formule supérieure (ADR-0017)."""
+
+    code = "PLAN_REQUIRED"
+
+    def __init__(self, feature: str, required_plan: str) -> None:
+        super().__init__(
+            "This feature requires a higher subscription plan.",
+            details={"feature": feature, "required_plan": required_plan},
+        )
+
+
 class ConflictError(AppError):
     """Conflit lors d'un upsert ou d'un sync (état serveur plus récent)."""
 

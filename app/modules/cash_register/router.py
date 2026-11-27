@@ -16,6 +16,8 @@ from app.modules.cash_register.schemas import (
     CashSessionResponse,
 )
 from app.modules.cash_register.service import CashSessionService
+from app.modules.subscriptions.plans import Feature
+from app.modules.subscriptions.service import SubscriptionService
 
 router = APIRouter()
 
@@ -39,7 +41,12 @@ async def open_cash_session(
     store_id: CurrentStoreId,
     user_id: CurrentUserId,
 ) -> CashSessionResponse:
-    """Ouvre la caisse d'un appareil. **201** : créée ; **200** : retry du même `id`."""
+    """Ouvre la caisse d'un appareil. **201** : créée ; **200** : retry du même `id`.
+
+    La billetterie (`opening_count`) demande la formule Starter (403 PLAN_REQUIRED).
+    """
+    if payload.opening_count:
+        await SubscriptionService(db).require(store_id, Feature.cash_count, payload.opened_at)
     session, created = await CashSessionService(db).open(store_id, user_id, payload)
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
     return CashSessionResponse.model_validate(session)
@@ -118,7 +125,11 @@ async def record_cash_movement(
     store_id: CurrentStoreId,
     user_id: CurrentUserId,
 ) -> CashMovementResponse:
-    """Enregistre un mouvement. **201** : créé ; **200** : retry du même `id`."""
+    """Enregistre un mouvement. **201** : créé ; **200** : retry du même `id`.
+
+    Réservé à la formule Starter (403 PLAN_REQUIRED), évalué à `created_at`.
+    """
+    await SubscriptionService(db).require(store_id, Feature.cash_movements, payload.created_at)
     movement, created = await CashSessionService(db).record_movement(
         store_id, user_id, session_id, payload
     )
@@ -151,5 +162,8 @@ async def close_cash_session(
     """Clôture atomique : solde recalculé par le serveur, écart, note si écart.
 
     **200** aussi pour un retry (mêmes `counted_amount` et `closed_at`).
+    La billetterie (`closing_count`) demande la formule Starter.
     """
+    if payload.closing_count:
+        await SubscriptionService(db).require(store_id, Feature.cash_count, payload.closed_at)
     return await CashSessionService(db).close(store_id, user_id, session_id, payload)

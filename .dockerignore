@@ -1,0 +1,20 @@
+# Le Dockerfile ne copie que pyproject.toml, uv.lock, README.md, app/, alembic*, scripts/entrypoint.sh.
+# Tout le reste est exclu du contexte de build (taille + secrets).
+.env
+.env.*
+.git
+.github
+.venv
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.superpowers
+.claude
+htmlcov
+.coverage
+**/__pycache__
+**/*.pyc
+.DS_Store
+docs
+store-assets
+tests

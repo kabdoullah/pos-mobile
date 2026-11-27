@@ -22,6 +22,7 @@ from app.modules.catalog.router import categories_router, router as catalog_rout
 from app.modules.inventory.router import router as inventory_router
 from app.modules.sales.router import router as sales_router
 from app.modules.stores.router import router as stores_router
+from app.modules.subscriptions.router import router as subscriptions_router
 from app.modules.sync.router import router as sync_router
 
 
@@ -68,6 +69,9 @@ app.include_router(sales_router, prefix=f"{api_v1_prefix}/sales", tags=["sales"]
 app.include_router(cash_router, prefix=f"{api_v1_prefix}/cash-sessions", tags=["cash"])
 app.include_router(sync_router, prefix=f"{api_v1_prefix}/sync", tags=["sync"])
 app.include_router(inventory_router, prefix=f"{api_v1_prefix}/inventory", tags=["inventory"])
+app.include_router(
+    subscriptions_router, prefix=f"{api_v1_prefix}/subscriptions", tags=["subscriptions"]
+)
 # Hors /api/v1 : chemins imposés par Android App Links et par le lien de l'email.
 app.include_router(deeplink_router)
 

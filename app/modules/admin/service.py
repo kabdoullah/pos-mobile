@@ -30,6 +30,13 @@ from app.modules.admin.schemas import (
 )
 from app.modules.auth.service import UserService
 from app.modules.stores.service import StoreService
+from app.modules.subscriptions.schemas import (
+    AdminPaymentRequestItem,
+    AdminPaymentRequestPage,
+    SubscriptionSettingsResponse,
+    SubscriptionSettingsUpdate,
+)
+from app.modules.subscriptions.service import SubscriptionService
 
 MAX_FAILED_LOGINS = 5
 LOCK_DURATION = timedelta(minutes=15)
@@ -201,3 +208,90 @@ class AdminService:
         """Journal des actions admin."""
         rows, total = await self.repo.list_audit(store_id=store_id, limit=limit, offset=offset)
         return AuditPage(items=[AuditEntry(**r) for r in rows], total=total)
+
+    # ------------------------------------------------ abonnements (ADR-0017)
+
+    async def _admin(self, admin_id: UUID) -> tuple[UUID, str]:
+        admin = await self.repo.get_by_id(admin_id)
+        if admin is None:
+            raise NotFoundError("Admin not found.")
+        return admin.id, admin.email
+
+    async def list_payment_requests(
+        self, *, status: str | None, limit: int, offset: int
+    ) -> AdminPaymentRequestPage:
+        """Demandes de paiement de toutes les boutiques."""
+        return await SubscriptionService(self.db).list_requests_admin(
+            status=status, limit=limit, offset=offset
+        )
+
+    async def review_payment_request(
+        self, request_id: UUID, admin_id: UUID, *, approve: bool, reason: str | None = None
+    ) -> AdminPaymentRequestItem:
+        """Valide ou rejette une demande, et le journalise dans la même transaction."""
+        subscriptions = SubscriptionService(self.db)
+        admin_uuid, admin_email = await self._admin(admin_id)
+        if approve:
+            request, period = await subscriptions.approve(request_id, admin_id)
+            note = (
+                f"{request.plan} {request.amount_fcfa} FCFA, "
+                f"ref {request.wave_reference or '-'}, "
+                f"du {period.starts_at.date().isoformat()} au {period.expires_at.date().isoformat()}"
+            )
+        else:
+            request = await subscriptions.reject(request_id, admin_id, reason or "")
+            note = f"{request.plan} {request.amount_fcfa} FCFA : {request.rejection_reason}"
+        owner = await subscriptions.store_owner(request.store_id)
+        await self.repo.add_audit_entry(
+            admin_id=admin_uuid,
+            admin_email=admin_email,
+            action="payment_approved" if approve else "payment_rejected",
+            store_id=request.store_id,
+            store_name=owner.get("store_name"),
+            user_id=owner.get("user_id"),
+            user_phone=owner.get("user_phone"),
+            reason=note[:500],
+        )
+        return AdminPaymentRequestItem(
+            id=request.id,
+            plan=request.plan,
+            amount_fcfa=request.amount_fcfa,
+            sender_phone=request.sender_phone,
+            wave_reference=request.wave_reference,
+            paid_on=request.paid_on,
+            status=request.status,
+            rejection_reason=request.rejection_reason,
+            has_proof=request.proof_sha256 is not None,
+            created_at=request.created_at,
+            reviewed_at=request.reviewed_at,
+            store_id=request.store_id,
+            store_name=str(owner.get("store_name") or ""),
+            owner_phone=owner.get("user_phone"),
+            reviewed_by_email=admin_email,
+        )
+
+    async def get_payment_proof(self, request_id: UUID) -> tuple[bytes, str, str]:
+        """Justificatif d'une demande (toutes boutiques)."""
+        return await SubscriptionService(self.db).get_proof(request_id)
+
+    async def get_subscription_settings(self) -> SubscriptionSettingsResponse:
+        """Numéro et nom Wave de réception."""
+        settings = await SubscriptionService(self.db).get_settings()
+        return SubscriptionSettingsResponse.model_validate(settings)
+
+    async def update_subscription_settings(
+        self, payload: SubscriptionSettingsUpdate, admin_id: UUID
+    ) -> SubscriptionSettingsResponse:
+        """Change le numéro ou le nom Wave, et le journalise."""
+        admin_uuid, admin_email = await self._admin(admin_id)
+        settings = await SubscriptionService(self.db).update_settings(payload)
+        await self.repo.add_audit_entry(
+            admin_id=admin_uuid,
+            admin_email=admin_email,
+            action="subscription_settings_updated",
+            reason=(
+                f"Wave {settings.wave_receiver_phone or '(vide)'} "
+                f"/ {settings.wave_receiver_name or '(sans nom)'}"
+            ),
+        )
+        return SubscriptionSettingsResponse.model_validate(settings)
