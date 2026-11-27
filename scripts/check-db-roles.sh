@@ -12,7 +12,7 @@ set -euo pipefail
 COMPOSE_ARGS=("$@")
 
 psql_admin() {
-    docker compose "${COMPOSE_ARGS[@]}" exec -T postgres \
+    docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} exec -T postgres \
         psql -U pos -d pos -v ON_ERROR_STOP=1 -Atq "$@"
 }
 
