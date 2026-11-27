@@ -65,7 +65,7 @@ Aucun pour le moment. Les workflows actifs (CI tests/lint) n'utilisent que des s
 
 Voir le commentaire en tête de `.github/workflows/deploy-prod.yml`. Les secrets requis seront :
 
-- `VPS_HOST` — IP ou DNS du VPS Hetzner
+- `VPS_HOST` — IP ou DNS du VPS OVH
 - `VPS_USER` — utilisateur SSH (ex: `pos`)
 - `VPS_SSH_KEY` — clé privée SSH (format ed25519 recommandé)
 - `VPS_DEPLOY_PATH` — chemin du repo sur le VPS (ex: `/home/pos/pos-mobile-ci`)

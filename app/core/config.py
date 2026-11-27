@@ -56,9 +56,9 @@ class Settings(BaseSettings):
 
     # Rate limiting (app/core/rate_limit.py) : d'où lire l'IP du client.
     # CLIENT_IP_HEADER : en-tête écrit par un proxy de confiance qui écrase la
-    # valeur envoyée par le client. Sur Render (toujours derrière Cloudflare) :
-    # CLIENT_IP_HEADER=cf-connecting-ip. Vide = X-Forwarded-For, lu à
-    # TRUSTED_PROXY_COUNT crans de la droite (0 = IP de connexion).
+    # valeur envoyée par le client (ex. cf-connecting-ip derrière Cloudflare).
+    # Vide = X-Forwarded-For, lu à TRUSTED_PROXY_COUNT crans de la droite
+    # (0 = IP de connexion). Derrière Caddy seul (VPS, ADR-0018) : vide et 1.
     client_ip_header: str = ""
     trusted_proxy_count: int = 1
 

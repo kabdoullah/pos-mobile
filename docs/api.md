@@ -9,7 +9,7 @@ FastAPI génère automatiquement une documentation interactive (Swagger UI) qui 
 | Environnement | URL Swagger | URL ReDoc |
 |---|---|---|
 | Local | http://localhost:8000/docs | http://localhost:8000/redoc |
-| Production | https://api.pos-mobile-ci.com/docs | https://api.pos-mobile-ci.com/redoc |
+| Production | https://<sous-domaine>.duckdns.org/docs | https://<sous-domaine>.duckdns.org/redoc |
 
 **Cette documentation auto-générée est la référence exhaustive.** Le document que tu lis ici contient uniquement les conventions transverses, pas la liste détaillée des endpoints.
 
@@ -421,7 +421,7 @@ Sur le login, seuls les échecs comptent et un succès remet les compteurs à z�
 
 En cas de dépassement, le serveur renvoie `429` au format d'erreur habituel (`code: "RATE_LIMITED"`) avec un header `Retry-After` indiquant le nombre de secondes à attendre.
 
-L'IP client est lue dans l'en-tête `CLIENT_IP_HEADER` s'il est défini. Sur Render, toujours derrière Cloudflare, utiliser `cf-connecting-ip`, que Cloudflare écrase. `X-Forwarded-For` y vaut `<client>, <edge Cloudflare>` et le client peut y ajouter des entrées à gauche. Sans `CLIENT_IP_HEADER`, on lit `X-Forwarded-For` à `TRUSTED_PROXY_COUNT` crans de la droite. Constaté en prod le 2026-11-04 : avec `TRUSTED_PROXY_COUNT=1`, la clé était l'IP de l'edge Cloudflare (compteur partagé entre utilisateurs).
+L'IP client est lue dans l'en-tête `CLIENT_IP_HEADER` s'il est défini (en-tête écrit par un proxy de confiance qui écrase la valeur du client, ex. `cf-connecting-ip` derrière Cloudflare). Sans `CLIENT_IP_HEADER`, on lit `X-Forwarded-For` à `TRUSTED_PROXY_COUNT` crans de la droite. En production (VPS OVH, ADR-0018), Caddy est le seul proxy et remplace `X-Forwarded-For` par l'IP de connexion : `CLIENT_IP_HEADER` vide et `TRUSTED_PROXY_COUNT=1`. Si un proxy est ajouté devant Caddy (Cloudflare…), revoir ces deux réglages : sur l'ancien hébergement Render derrière Cloudflare, `TRUSTED_PROXY_COUNT=1` donnait l'IP de l'edge Cloudflare (compteur partagé entre utilisateurs, constaté le 2026-11-04).
 
 **Limite connue** : les compteurs vivent dans le process. Ils repartent à zéro à chaque redéploiement et ne sont pas partagés entre instances : passer à un stockage partagé avant de lancer plusieurs workers ou instances.
 
@@ -452,22 +452,22 @@ Conventions :
 
 ```bash
 # Login
-curl -X POST https://api.pos-mobile-ci.com/api/v1/auth/login \
+curl -X POST https://<sous-domaine>.duckdns.org/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email":"test@example.com","password":"TestPassword123"}'
 
 # Lister les produits avec un token
-curl https://api.pos-mobile-ci.com/api/v1/products \
+curl https://<sous-domaine>.duckdns.org/api/v1/products \
   -H "Authorization: Bearer <TOKEN>"
 ```
 
 ### Avec httpie (plus lisible)
 
 ```bash
-http POST https://api.pos-mobile-ci.com/api/v1/auth/login \
+http POST https://<sous-domaine>.duckdns.org/api/v1/auth/login \
   email=test@example.com password=TestPassword123
 
-http GET https://api.pos-mobile-ci.com/api/v1/products \
+http GET https://<sous-domaine>.duckdns.org/api/v1/products \
   Authorization:"Bearer <TOKEN>"
 ```
 

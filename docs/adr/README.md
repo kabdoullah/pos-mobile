@@ -33,6 +33,7 @@ Pourquoi écrire des ADRs :
 | [0015](0015-sessions-de-caisse.md) | Sessions de caisse par appareil | Accepté | 2026-11-10 |
 | [0016](0016-billetterie-de-caisse.md) | Billetterie de caisse (comptage par coupure) | Accepté | 2026-11-14 |
 | [0017](0017-abonnements-paiement-wave-manuel.md) | Abonnements avec paiement Wave manuel | Accepté | 2026-11-26 |
+| [0018](0018-hebergement-vps-ovh.md) | Hébergement sur VPS OVH, PostgreSQL local, DuckDNS | Accepté | 2026-11-27 |
 
 ## Comment écrire un nouvel ADR
 

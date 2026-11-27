@@ -6,8 +6,8 @@ Deux flavors : **dev** et **prod**. Même codebase, deux APK distincts avec ID, 
 
 | Flavor | App name | Application ID | API |
 |--------|----------|----------------|-----|
-| `dev` | POS Dev | `com.example.mobile.dev` | `https://pos-mobile-vkuh.onrender.com` |
-| `prod` | POS | `com.example.mobile` | `https://api.pos-mobile-ci.com` |
+| `dev` | POS Dev | `com.example.mobile.dev` | `https://<sous-domaine>.duckdns.org` |
+| `prod` | POS | `com.example.mobile` | `https://<sous-domaine>.duckdns.org` |
 
 Les deux flavors peuvent coexister sur le même appareil (IDs distincts).
 
@@ -48,13 +48,13 @@ Chaque entry point appelle `AppConfig.setup(...)` **avant** `runApp` :
 // main.dart (dev)
 AppConfig.setup(
   flavor: AppFlavor.dev,
-  apiUrl: 'https://pos-mobile-vkuh.onrender.com',
+  apiUrl: 'https://<sous-domaine>.duckdns.org',
 );
 
 // main_prod.dart (prod)
 AppConfig.setup(
   flavor: AppFlavor.prod,
-  apiUrl: 'https://api.pos-mobile-ci.com',
+  apiUrl: 'https://<sous-domaine>.duckdns.org',
 );
 ```
 
