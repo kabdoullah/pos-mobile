@@ -1,7 +1,7 @@
 # Caddyfile pour la production
-# Remplacer api.pos-mobile-ci.com par ton vrai domaine
+# Domaine lu depuis API_DOMAIN (.env), ex. mon-sous-domaine.duckdns.org
 
-api.pos-mobile-ci.com {
+{$API_DOMAIN} {
     # Caddy gère automatiquement TLS via Let's Encrypt
     reverse_proxy api:8000
 
