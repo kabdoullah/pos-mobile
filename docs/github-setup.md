@@ -68,7 +68,7 @@ Voir le commentaire en tête de `.github/workflows/deploy-prod.yml`. Les secrets
 - `VPS_HOST` — IP ou DNS du VPS Contabo
 - `VPS_USER` — utilisateur SSH (ex: `pos`)
 - `VPS_SSH_KEY` — clé privée SSH (format ed25519 recommandé)
-- `VPS_DEPLOY_PATH` — chemin du repo sur le VPS (ex: `/home/pos/pos-mobile-ci`)
+- `VPS_DEPLOY_PATH` — chemin du repo sur le VPS (ex: `/home/deploy/pos-mobile-ci`)
 
 ## 3. Settings du repo (autres)
 

@@ -72,3 +72,4 @@ Plus durable que DuckDNS. Reporté : DuckDNS suffit pour relancer le service san
 - Plusieurs développeurs, ou plus d'un déploiement par jour : passer à l'image GHCR (alternative 2).
 - Plus de 500 commerçants ou CPU durablement au-dessus de 70 % : base sur un serveur dédié (voir `docs/architecture.md`).
 - Achat d'un nom de domaine : à faire avant que le parc d'installations de l'app ne grossisse.
+- Un deuxième projet déployé sur le même serveur (prévu par le mainteneur) : le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432. Sortir Caddy dans un reverse proxy commun à tous les projets, et publier Postgres sur un autre port ou plus du tout.

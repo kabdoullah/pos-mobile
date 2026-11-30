@@ -49,18 +49,18 @@ ssh-copy-id root@<IP_VPS>
 ssh root@<IP_VPS>                    # doit se connecter sans mot de passe
 sudo apt update && sudo apt upgrade -y
 
-# 2. Créer l'utilisateur pos, avec la même clé SSH
-sudo adduser --disabled-password --gecos "" pos
-sudo usermod -aG sudo pos
-sudo passwd pos                      # mot de passe pour sudo uniquement
-sudo mkdir -p /home/pos/.ssh
-sudo cp /root/.ssh/authorized_keys /home/pos/.ssh/
-sudo chown -R pos:pos /home/pos/.ssh
-sudo chmod 700 /home/pos/.ssh && sudo chmod 600 /home/pos/.ssh/authorized_keys
+# 2. Créer l'utilisateur deploy (commun à tous les projets du serveur), avec la même clé SSH
+sudo adduser --disabled-password --gecos "" deploy
+sudo usermod -aG sudo deploy
+sudo passwd deploy                     # mot de passe pour sudo uniquement
+sudo mkdir -p /home/deploy/.ssh
+sudo cp /root/.ssh/authorized_keys /home/deploy/.ssh/
+sudo chown -R deploy:deploy /home/deploy/.ssh
+sudo chmod 700 /home/deploy/.ssh && sudo chmod 600 /home/deploy/.ssh/authorized_keys
 
 # 3. SSH : pas de root, pas de mot de passe. Un fichier de sshd_config.d lu en
 #    premier, car l'image cloud contient 50-cloud-init.conf qui peut réactiver les
-#    mots de passe (sshd garde la première valeur lue). Tester `ssh pos@<IP_VPS>`
+#    mots de passe (sshd garde la première valeur lue). Tester `ssh deploy@<IP_VPS>`
 #    dans un autre terminal AVANT de fermer cette session.
 printf 'PermitRootLogin no\nPasswordAuthentication no\n' | sudo tee /etc/ssh/sshd_config.d/00-hardening.conf
 sudo sshd -t && sudo systemctl restart ssh
@@ -80,8 +80,8 @@ sudo dpkg-reconfigure -plow unattended-upgrades
 
 # 6. Docker
 curl -fsSL https://get.docker.com | sudo sh
-sudo usermod -aG docker pos
-# Se reconnecter en pos à partir d'ici : ssh pos@<IP_VPS>
+sudo usermod -aG docker deploy
+# Se reconnecter en deploy à partir d'ici : ssh deploy@<IP_VPS>
 
 # 7. DuckDNS : sur https://www.duckdns.org, saisir <IP_VPS> dans le champ
 #    « current ip » du sous-domaine puis « update ip ». L'IP d'un VPS ne change
@@ -146,7 +146,7 @@ Déployer une nouvelle version du code en production. Procédure manuelle : l'im
 ### Étapes
 
 ```bash
-ssh pos@<IP_VPS>
+ssh deploy@<IP_VPS>
 cd ~/pos-mobile
 
 # 1. Sauvegarde AVANT toute mise à jour (obligatoire s'il y a une migration)
@@ -209,7 +209,7 @@ Sur la machine du mainteneur (une seule fois) :
 ```bash
 gpg --quick-gen-key "POS Backups <adresse-du-mainteneur>" rsa4096 encrypt never
 gpg --export --armor "POS Backups" > pos-backups.pub.asc
-scp pos-backups.pub.asc pos@<IP_VPS>:~
+scp pos-backups.pub.asc deploy@<IP_VPS>:~
 # Sauvegarder la clé privée hors ligne (gpg --export-secret-keys --armor …) :
 # sans elle, aucune sauvegarde ne peut être restaurée.
 ```
@@ -227,18 +227,18 @@ rclone config
 rclone lsd b2:                       # doit lister le bucket pos-backups
 ```
 
-Dans `.env` : `BACKUP_GPG_RECIPIENT=<adresse ou empreinte>`, `BACKUP_RCLONE_DEST=b2:pos-backups`, `BACKUP_DIR=/home/pos/backups`.
+Dans `.env` : `BACKUP_GPG_RECIPIENT=<adresse ou empreinte>`, `BACKUP_RCLONE_DEST=b2:pos-backups`, `BACKUP_DIR=/home/deploy/backups/pos-mobile`.
 
 Sur Backblaze, dans les réglages du bucket `pos-backups` : règle de cycle de vie personnalisée, fichiers masqués après 30 jours et supprimés 1 jour plus tard.
 
 ```bash
 # Première sauvegarde, puis restauration de test (section ci-dessous)
-mkdir -p ~/backups
+mkdir -p ~/backups/pos-mobile
 scripts/backup-now.sh
 
 # Cron quotidien à 02:00 UTC (= heure d'Abidjan) ; vérifier que le VPS est en UTC
 timedatectl | grep "Time zone"       # doit afficher Etc/UTC
-echo '0 2 * * * pos /home/pos/pos-mobile/scripts/backup-daily.sh >> /home/pos/backups/backup.log 2>&1' \
+echo '0 2 * * * deploy /home/deploy/pos-mobile/scripts/backup-daily.sh >> /home/deploy/backups/pos-mobile/backup.log 2>&1' \
   | sudo tee /etc/cron.d/pos-backup
 ```
 
@@ -247,7 +247,7 @@ echo '0 2 * * * pos /home/pos/pos-mobile/scripts/backup-daily.sh >> /home/pos/ba
 À faire avant toute opération risquée (migration, restauration, intervention en base) :
 
 ```bash
-ssh pos@<IP_VPS>
+ssh deploy@<IP_VPS>
 cd ~/pos-mobile
 scripts/backup-now.sh
 ```
@@ -260,8 +260,8 @@ Le fichier est créé dans `~/backups/manual/` et copié dans `b2:pos-backups/ma
 # 1. Sur la machine du mainteneur (clé privée) : récupérer et déchiffrer
 rclone copy b2:pos-backups/daily/pos-<DATE>.dump.gpg ~/restore/   # ou téléchargement depuis l'interface B2
 gpg --decrypt ~/restore/pos-<DATE>.dump.gpg > ~/restore/pos.dump
-ssh pos@<IP_VPS> mkdir -p restore
-scp ~/restore/pos.dump pos@<IP_VPS>:~/restore/
+ssh deploy@<IP_VPS> mkdir -p restore
+scp ~/restore/pos.dump deploy@<IP_VPS>:~/restore/
 
 # 2. Sur le VPS : arrêter l'API pour éviter les écritures
 cd ~/pos-mobile
@@ -311,7 +311,7 @@ Au MVP, pas d'outil de monitoring sophistiqué (Grafana, Prometheus). On utilise
 Tous les lundis matins, faire :
 
 ```bash
-ssh pos@<IP_VPS>
+ssh deploy@<IP_VPS>
 cd ~/pos-mobile
 
 # Espace disque
