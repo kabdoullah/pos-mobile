@@ -90,7 +90,7 @@ Only raise exceptions from `core/exceptions.py`: `NotFoundError`, `ConflictError
 - `modules/sales/` — append-only sales, immutable after creation
 - `modules/sync/` — sync queue, dirty-flag catalog syncs
 - `modules/cash_register/` — sessions de caisse par appareil (ouverture, mouvements d'espèces, clôture atomique avec solde recalculé par le serveur), voir ADR-0015
-- `docker-compose.yml` — config de **prod** (VPS OVH, ADR-0018) ; `docker-compose.dev.yml` en surcouche pour le dev. L'API se connecte en `pos_app` (non superutilisateur, sinon la RLS est ignorée) ; migrations via `MIGRATION_DATABASE_URL` (rôle `pos`, `scripts/entrypoint.sh`). Scripts d'exploitation : `scripts/check-db-roles.sh`, `scripts/backup-now.sh`, `scripts/backup-daily.sh` — voir `docs/runbook.md`
+- `docker-compose.yml` — config de **prod** (VPS Contabo, ADR-0018) ; `docker-compose.dev.yml` en surcouche pour le dev. L'API se connecte en `pos_app` (non superutilisateur, sinon la RLS est ignorée) ; migrations via `MIGRATION_DATABASE_URL` (rôle `pos`, `scripts/entrypoint.sh`). Scripts d'exploitation : `scripts/check-db-roles.sh`, `scripts/backup-now.sh`, `scripts/backup-daily.sh` — voir `docs/runbook.md`
 - `modules/admin/` — backoffice plateforme (JWT admin distinct, `AdminDbSession` + RLS additionnel, suspension de boutiques), voir ADR-0012
 
 ## Key conventions

@@ -1,11 +1,11 @@
 # Runbook opérationnel
 
 > Procédures pour opérer le système en production. À lire à 2h du matin quand quelque chose casse.
-> Dernière mise à jour : 27 novembre 2026 — version 2.0 (VPS OVH, voir [ADR-0018](adr/0018-hebergement-vps-ovh.md)).
+> Dernière mise à jour : 30 novembre 2026 — version 2.1 (VPS Contabo, voir [ADR-0018](adr/0018-hebergement-vps-contabo.md)).
 
 Ce document liste les procédures opérationnelles courantes. Chaque procédure suit la même structure : contexte, prérequis, étapes, vérification, troubleshooting.
 
-Dans tout le document, `<DOMAINE>` désigne le sous-domaine DuckDNS de l'API (ex. `mon-sous-domaine.duckdns.org`) et `<IP_VPS>` l'adresse IPv4 du VPS.
+Dans tout le document, `<IP_VPS>` désigne l'adresse IPv4 du VPS (visible dans le panneau Contabo). L'API répond sur `macaisse-api.duckdns.org`.
 
 ## Sommaire
 
@@ -20,7 +20,7 @@ Dans tout le document, `<DOMAINE>` désigne le sous-domaine DuckDNS de l'API (ex
 
 ### Contexte
 
-Préparer un VPS OVH fraîchement livré pour héberger l'application : Caddy (HTTPS), l'API et PostgreSQL 17 en Docker Compose. À faire une seule fois.
+Préparer un VPS Contabo fraîchement livré pour héberger l'application : Caddy (HTTPS), l'API et PostgreSQL 17 en Docker Compose. À faire une seule fois.
 
 Rôles PostgreSQL (créés automatiquement au premier démarrage par `scripts/postgres-init/10-create-app-role.sh`) :
 
@@ -33,7 +33,7 @@ Rôles PostgreSQL (créés automatiquement au premier démarrage par `scripts/po
 
 ### Prérequis
 
-- VPS OVH VPS-1 (2 vCores, 4 Go RAM, 40 Go NVMe), image Ubuntu 24.04 LTS, datacenter France, clé SSH publique fournie à la commande
+- VPS Contabo « Cloud VPS 4 », image Ubuntu 24.04 LTS, mot de passe root reçu par email (et clé SSH publique si fournie à la commande)
 - Compte DuckDNS (https://www.duckdns.org) avec un sous-domaine
 - Compte Brevo avec une clé API et un expéditeur validé
 - Compte Backblaze B2 avec un bucket `pos-backups` et une application key limitée à ce bucket
@@ -42,8 +42,11 @@ Rôles PostgreSQL (créés automatiquement au premier démarrage par `scripts/po
 ### Étapes
 
 ```bash
-# 1. Première connexion (OVH crée l'utilisateur ubuntu avec la clé fournie)
-ssh ubuntu@<IP_VPS>
+# 1. Première connexion : Contabo livre le VPS avec le seul compte root.
+#    Si aucune clé SSH n'a été fournie à la commande, l'installer depuis le poste
+#    (demande le mot de passe root reçu par email) :
+ssh-copy-id root@<IP_VPS>
+ssh root@<IP_VPS>                    # doit se connecter sans mot de passe
 sudo apt update && sudo apt upgrade -y
 
 # 2. Créer l'utilisateur pos, avec la même clé SSH
@@ -51,7 +54,7 @@ sudo adduser --disabled-password --gecos "" pos
 sudo usermod -aG sudo pos
 sudo passwd pos                      # mot de passe pour sudo uniquement
 sudo mkdir -p /home/pos/.ssh
-sudo cp ~/.ssh/authorized_keys /home/pos/.ssh/
+sudo cp /root/.ssh/authorized_keys /home/pos/.ssh/
 sudo chown -R pos:pos /home/pos/.ssh
 sudo chmod 700 /home/pos/.ssh && sudo chmod 600 /home/pos/.ssh/authorized_keys
 
@@ -83,7 +86,7 @@ sudo usermod -aG docker pos
 # 7. DuckDNS : sur https://www.duckdns.org, saisir <IP_VPS> dans le champ
 #    « current ip » du sous-domaine puis « update ip ». L'IP d'un VPS ne change
 #    pas : aucun client de mise à jour n'est nécessaire. Vérifier :
-dig +short <DOMAINE>                 # doit afficher <IP_VPS>
+dig +short macaisse-api.duckdns.org                 # doit afficher <IP_VPS>
 
 # 8. Cloner le dépôt
 git clone https://github.com/kabdoullah/pos-mobile.git ~/pos-mobile
@@ -96,7 +99,7 @@ openssl rand -hex 32                 # une fois par secret
 nano .env
 ```
 
-Dans `.env` : `API_DOMAIN=<DOMAINE>`, `POSTGRES_PASSWORD` et `POS_APP_PASSWORD` (deux valeurs différentes), recopiées dans `MIGRATION_DATABASE_URL` (rôle `pos`) et `DATABASE_URL` (rôle `pos_app`), `JWT_SECRET_KEY`, `ADMIN_JWT_SECRET` (différent), Brevo, `APP_FRONTEND_URL=https://<DOMAINE>`, `CORS_ORIGINS` (URL Netlify du backoffice), empreintes Android. Garder `CLIENT_IP_HEADER` vide et `TRUSTED_PROXY_COUNT=1` (Caddy est le seul proxy).
+Dans `.env` : `API_DOMAIN=macaisse-api.duckdns.org`, `POSTGRES_PASSWORD` et `POS_APP_PASSWORD` (deux valeurs différentes), recopiées dans `MIGRATION_DATABASE_URL` (rôle `pos`) et `DATABASE_URL` (rôle `pos_app`), `JWT_SECRET_KEY`, `ADMIN_JWT_SECRET` (différent), Brevo, `APP_FRONTEND_URL=https://macaisse-api.duckdns.org`, `CORS_ORIGINS` (URL Netlify du backoffice), empreintes Android. Garder `CLIENT_IP_HEADER` vide et `TRUSTED_PROXY_COUNT=1` (Caddy est le seul proxy).
 
 ```bash
 # 10. Lancer le stack (build de l'image, migrations au démarrage de l'API)
@@ -108,7 +111,7 @@ docker compose logs api | grep -i "upgrade\|error"
 scripts/check-db-roles.sh            # doit afficher OK
 
 # 12. Vérifier depuis l'extérieur
-curl https://<DOMAINE>/health
+curl https://macaisse-api.duckdns.org/health
 ```
 
 Puis mettre en place les sauvegardes (section [Backups et restauration](#backups-et-restauration)) avant d'ouvrir le service.
@@ -116,13 +119,13 @@ Puis mettre en place les sauvegardes (section [Backups et restauration](#backups
 ### Vérification
 
 - `docker compose ps` : `postgres`, `api` et `caddy` en état `healthy` / `running`
-- `https://<DOMAINE>/health` répond `{"status":"ok", ...}`
+- `https://macaisse-api.duckdns.org/health` répond `{"status":"ok", ...}`
 - `scripts/check-db-roles.sh` affiche `OK`
 - `sudo ufw status` : uniquement 22, 80, 443 ; `sudo ss -tlnp` : PostgreSQL n'écoute que sur `127.0.0.1:5432`, l'API n'est pas publiée
 
 ### Troubleshooting
 
-- **Caddy n'obtient pas de certificat** (`docker compose logs caddy` : erreurs ACME) : `dig +short <DOMAINE>` doit renvoyer `<IP_VPS>` (sinon corriger l'IP sur DuckDNS) et le port 80 doit être joignable depuis Internet (`sudo ufw status`, pare-feu réseau OVH désactivé ou ouvert sur 80/443). Caddy réessaie seul ; `docker compose restart caddy` pour forcer.
+- **Caddy n'obtient pas de certificat** (`docker compose logs caddy` : erreurs ACME) : `dig +short macaisse-api.duckdns.org` doit renvoyer `<IP_VPS>` (sinon corriger l'IP sur DuckDNS) et le port 80 doit être joignable depuis Internet (`sudo ufw status` ; si le pare-feu du panneau Contabo est activé, l'ouvrir sur 80/443). Caddy réessaie seul ; `docker compose restart caddy` pour forcer.
 - **`docker compose` refuse de démarrer : « … manquant dans .env »** : la variable citée (`POSTGRES_PASSWORD`, `POS_APP_PASSWORD` ou `API_DOMAIN`) est absente de `.env`.
 - **L'API redémarre en boucle avec `password authentication failed`** : les mots de passe de `DATABASE_URL` / `MIGRATION_DATABASE_URL` ne correspondent pas à `POS_APP_PASSWORD` / `POSTGRES_PASSWORD`. Attention : ces deux variables ne sont lues qu'à la création du volume. Pour changer un mot de passe ensuite : `docker compose exec postgres psql -U pos -c "ALTER ROLE pos_app PASSWORD '…'"`.
 - **L'API redémarre en boucle avec `UnsafeDbRoleError`** : `DATABASE_URL` utilise un rôle qui contourne la RLS (superutilisateur, BYPASSRLS ou propriétaire des tables, typiquement `pos`). L'API refuse de démarrer en staging/production dans ce cas : mettre `pos_app` dans `DATABASE_URL`.
@@ -133,7 +136,7 @@ Puis mettre en place les sauvegardes (section [Backups et restauration](#backups
 
 ### Contexte
 
-Déployer une nouvelle version du code en production. Procédure manuelle : l'image est construite sur le VPS ([ADR-0018](adr/0018-hebergement-vps-ovh.md)). Les migrations Alembic s'appliquent au démarrage du conteneur `api` (`scripts/entrypoint.sh`, rôle `pos` via `MIGRATION_DATABASE_URL`).
+Déployer une nouvelle version du code en production. Procédure manuelle : l'image est construite sur le VPS ([ADR-0018](adr/0018-hebergement-vps-contabo.md)). Les migrations Alembic s'appliquent au démarrage du conteneur `api` (`scripts/entrypoint.sh`, rôle `pos` via `MIGRATION_DATABASE_URL`).
 
 ### Prérequis
 
@@ -158,7 +161,7 @@ docker compose up -d api
 
 # 4. Vérifier
 docker compose logs --tail 50 api
-curl https://<DOMAINE>/health
+curl https://macaisse-api.duckdns.org/health
 ```
 
 Si le `docker-compose.yml` ou le `Caddyfile` ont changé : `docker compose up -d` (tous les services).
@@ -282,7 +285,7 @@ scripts/check-db-roles.sh
 
 # 7. Redémarrer l'API et vérifier
 docker compose up -d api
-curl https://<DOMAINE>/health
+curl https://macaisse-api.duckdns.org/health
 
 # 8. Supprimer le dump en clair (VPS et machine du mainteneur), puis pos_old une fois sûr
 shred -u ~/restore/pos.dump
@@ -343,8 +346,8 @@ Quand le MVP atteint 30+ commerçants, mettre en place :
 
 ### Le VPS ne répond plus
 
-1. Vérifier le statut OVHcloud : https://www.status-ovhcloud.com
-2. Tenter un redémarrage depuis l'espace client OVH (ou la console KVM du VPS)
+1. Vérifier le statut Contabo : https://contabo-status.com
+2. Tenter un redémarrage depuis le panneau client (https://my.contabo.com), ou se connecter par la console VNC du VPS
 3. Si le VPS répond mais HTTP non : SSH et `docker compose logs`
 4. Si Docker est down : `systemctl status docker` puis `systemctl restart docker`
 5. Si rien ne marche : restaurer depuis le dernier backup sur un nouveau VPS
@@ -353,7 +356,7 @@ Quand le MVP atteint 30+ commerçants, mettre en place :
 
 Symptômes : login renvoie une erreur, ou les ventes ne sont plus synchronisées.
 
-1. Vérifier le `/health` depuis l'extérieur : `curl -i https://<DOMAINE>/health`
+1. Vérifier le `/health` depuis l'extérieur : `curl -i https://macaisse-api.duckdns.org/health`
 2. Vérifier les logs de l'API : `docker compose logs --tail 100 api`
 3. Vérifier la connectivité DB : `docker compose exec api python -c "from app.core.db import engine; print(engine.connect())"`
 4. Si la DB est saturée en connexions : `docker compose restart api`
@@ -394,7 +397,7 @@ Géré automatiquement par Caddy. Aucune action requise. Le certificat se renouv
 Pour vérifier :
 
 ```bash
-echo | openssl s_client -servername <DOMAINE> -connect <DOMAINE>:443 2>/dev/null | openssl x509 -noout -dates
+echo | openssl s_client -servername macaisse-api.duckdns.org -connect macaisse-api.duckdns.org:443 2>/dev/null | openssl x509 -noout -dates
 ```
 
 ### Mise à jour des dépendances Python
@@ -423,7 +426,7 @@ sudo reboot
 
 # Après le reboot, vérifier que tout est revenu :
 docker compose ps
-curl https://<DOMAINE>/health
+curl https://macaisse-api.duckdns.org/health
 ```
 
 ### Création d'un compte de test pour debug
@@ -456,7 +459,8 @@ Si un commerçant demande la suppression de ses données :
 
 - Dashboard Brevo : https://app.brevo.com
 - Backblaze B2 : https://secure.backblaze.com
-- Statut OVHcloud : https://www.status-ovhcloud.com
+- Panneau Contabo : https://my.contabo.com
+- Statut Contabo : https://contabo-status.com
 - DuckDNS : https://www.duckdns.org
 - Doc Caddy : https://caddyserver.com/docs
 - Doc FastAPI : https://fastapi.tiangolo.com
@@ -467,4 +471,4 @@ Si un commerçant demande la suppression de ses données :
 
 - Mainteneur principal : <nom> — <email> — <téléphone>
 - Backup support : <à recruter>
-- Support OVHcloud : https://help.ovhcloud.com
+- Support Contabo : https://help.contabo.com

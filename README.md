@@ -1,6 +1,6 @@
 # POS Mobile Backend
 
-FastAPI + PostgreSQL backend for **Ma Caisse**, a point of sale app for Ivorian SMEs (mobile app: repo `pos-mobile-app`). Deployed on an OVH VPS with Docker Compose (Caddy + API + PostgreSQL 17) behind a DuckDNS subdomain — see `docs/runbook.md` and ADR-0018.
+FastAPI + PostgreSQL backend for **Ma Caisse**, a point of sale app for Ivorian SMEs (mobile app: repo `pos-mobile-app`). Deployed on a Contabo VPS with Docker Compose (Caddy + API + PostgreSQL 17) behind a DuckDNS subdomain — see `docs/runbook.md` and ADR-0018.
 
 ## Quick start
 

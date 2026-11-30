@@ -1,8 +1,8 @@
-# ADR-0018 : Hébergement sur un VPS OVH avec PostgreSQL local et DuckDNS
+# ADR-0018 : Hébergement sur un VPS Contabo avec PostgreSQL local et DuckDNS
 
 ## Statut
 
-Accepté — 27 novembre 2026
+Accepté — 27 novembre 2026, révisé le 30 novembre 2026 (Contabo au lieu d'OVH, avant toute mise en service)
 
 ## Contexte
 
@@ -14,9 +14,9 @@ Contraintes : projet solo, budget minimal, isolation des boutiques par RLS Postg
 
 ## Décision
 
-- **Serveur** : VPS OVH « VPS-1 » (2 vCores, 4 Go RAM, 40 Go NVMe), Ubuntu 24.04 LTS, datacenter France.
+- **Serveur** : VPS Contabo « Cloud VPS 4 », Ubuntu 24.04 LTS.
 - **Stack** : Docker Compose avec `caddy` (HTTPS Let's Encrypt), `api` (image construite depuis le `Dockerfile`) et `postgres` 17 sur le même serveur. `docker-compose.yml` est la config de prod ; `docker-compose.dev.yml` ajoute le rechargement à chaud pour le dev.
-- **Adresse** : sous-domaine gratuit DuckDNS (`<sous-domaine>.duckdns.org`), enregistrement A fixé une fois sur l'IP du VPS.
+- **Adresse** : sous-domaine gratuit DuckDNS (`macaisse-api.duckdns.org`), enregistrement A fixé une fois sur l'IP du VPS.
 - **Rôles PostgreSQL** : `pos` (superutilisateur, propriétaire des tables) pour les migrations et sauvegardes ; `pos_app` (ni superutilisateur, ni propriétaire, sans `BYPASSRLS`) pour l'API, créé par `scripts/postgres-init/10-create-app-role.sh`. `scripts/entrypoint.sh` applique les migrations avec `MIGRATION_DATABASE_URL`. `scripts/check-db-roles.sh` vérifie ces garanties et l'isolation.
 - **Déploiement** : manuel, en SSH : `git pull`, `docker compose build api`, `docker compose up -d api` ; l'image est construite sur le VPS.
 - **Sauvegardes** : `pg_dump` quotidien chiffré avec la clé publique GPG du mainteneur, copie locale 7 jours et Backblaze B2 30 jours (`scripts/backup-now.sh`, `scripts/backup-daily.sh`, cron 02:00 UTC).
@@ -37,9 +37,13 @@ Le VPS exécuterait exactement l'image testée en CI, avec un déploiement plus 
 
 Le plus confortable. Rejetée : clé SSH de déploiement stockée dans GitHub, et migrations appliquées en production sans sauvegarde préalable, contraire à `.claude/rules/migrations-safety.md`.
 
+### OVH VPS-1 (première version de cette décision)
+
+2 vCores, 4 Go RAM, 40 Go NVMe, datacenter France. Équivalent pour cette stack : la procédure ne diffère que par la première connexion (Contabo livre le VPS avec le seul compte root). Choix final du mainteneur : Contabo.
+
 ### Hetzner CPX11 (cible d'origine)
 
-Équivalent techniquement. Le VPS-1 OVH offre 4 Go de RAM au lieu de 2 pour un prix comparable ; choix du mainteneur.
+Équivalent techniquement ; choix du mainteneur.
 
 ### Nom de domaine acheté
 
