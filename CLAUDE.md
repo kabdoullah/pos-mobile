@@ -21,7 +21,7 @@ make shell           # Python shell avec contexte de l'app
 
 **Single test:** `uv run pytest tests/modules/auth/test_auth_service.py -k "test_login"`
 
-**Test prerequisites:** `docker compose up -d postgres` — `conftest.py` recreates `pos_test` DB and creates `pos_app` role (non-superuser) so RLS policies are actually enforced.
+**Test prerequisites:** `docker compose up -d postgres` — `conftest.py` recreates `pos_test` DB and creates `pos_app` role (non-superuser) so RLS policies are actually enforced. Compose refuses to start without `POSTGRES_PASSWORD`, `POS_APP_PASSWORD` and `API_DOMAIN` in `.env` (local values in `README.md`); local `DATABASE_URL` uses the superuser `pos` because tests derive `pos_test` from it.
 
 **Before every commit:** `make format && make lint`
 
@@ -131,6 +131,17 @@ Only raise exceptions from `core/exceptions.py`: `NotFoundError`, `ConflictError
 - No sensitive data in logs (password, JWT, PIN)
 - JWT stored in `httpx.Client` cookies for Swagger auth; also returned in responses for mobile
 
+## Production
+
+- API: `https://macaisse-api.duckdns.org`, VPS Contabo (ADR-0018). Actual server state, accounts, paths and setup log: `docs/serveur-production.md`. Procedures: `docs/runbook.md`.
+- **A push to `main` does not deploy.** Deployment is manual over SSH as user `deploy` (repo in `~/pos-mobile` on the server): `scripts/backup-now.sh` → `git pull origin main` → `docker compose build api && docker compose up -d api`. Migrations run at API container start.
+- Back up before any production migration (`scripts/backup-now.sh`, `.claude/rules/migrations-safety.md`).
+- The API must connect as `pos_app`. In staging/production it refuses to start with a role that bypasses RLS (`UnsafeDbRoleError`, `app/core/db.py`). `scripts/check-db-roles.sh` checks roles and tenant isolation on the server.
+- The mobile app (`pos-mobile-app`) hardcodes the API URL and App Link host: a domain change needs a new app release on both stores. Deploy the backend before the app; set `MIN_APP_BUILD` in the server `.env` only after both stores have approved the new build.
+- Never print secrets or ask the user to paste output that contains them (`.env`, `rclone config`, `docker compose config`). A secret that was displayed must be rotated (runbook: « Remplacer la clé B2 »).
+- The server will host other projects: Caddy here holds ports 80/443 and Postgres `127.0.0.1:5432`. Adding a project means a shared reverse proxy first (ADR-0018).
+- When the server configuration changes, update `docs/serveur-production.md` (state + journal) and the runbook.
+
 ## Global rules
 
 - Never `git push --force` on main.
@@ -140,6 +151,7 @@ Only raise exceptions from `core/exceptions.py`: `NotFoundError`, `ConflictError
 ## See also
 
 - Architecture details: `docs/architecture.md`
+- Production server: `docs/serveur-production.md` · operations: `docs/runbook.md`
 - Data model: `docs/data-model.md`
 - ADRs: `docs/adr/`
 - Conventions (path-scoped): `.claude/rules/backend-conventions.md`

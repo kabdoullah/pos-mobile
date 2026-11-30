@@ -1,11 +1,15 @@
 # Runbook opérationnel
 
 > Procédures pour opérer le système en production. À lire à 2h du matin quand quelque chose casse.
-> Dernière mise à jour : 30 novembre 2026 — version 2.1 (VPS Contabo, voir [ADR-0018](adr/0018-hebergement-vps-contabo.md)).
+> Dernière mise à jour : 30 novembre 2026 — version 2.2 (VPS Contabo, retours de la mise en service, voir [ADR-0018](adr/0018-hebergement-vps-contabo.md)).
 
 Ce document liste les procédures opérationnelles courantes. Chaque procédure suit la même structure : contexte, prérequis, étapes, vérification, troubleshooting.
 
 Dans tout le document, `<IP_VPS>` désigne l'adresse IPv4 du VPS (visible dans le panneau Contabo). L'API répond sur `macaisse-api.duckdns.org`.
+
+L'état réel du serveur de production (comptes, chemins, réglages, journal de mise en service) est dans [serveur-production.md](serveur-production.md).
+
+**Secrets** : ne jamais coller dans un ticket, un chat ou un assistant la sortie d'une commande qui affiche un secret (`rclone config`, `cat .env`, `docker compose config`…). Un secret affiché doit être remplacé.
 
 ## Sommaire
 
@@ -34,6 +38,7 @@ Rôles PostgreSQL (créés automatiquement au premier démarrage par `scripts/po
 ### Prérequis
 
 - VPS Contabo « Cloud VPS 4 » (8 Go RAM, 100 Go de disque), image Ubuntu 24.04 LTS, mot de passe root reçu par email (et clé SSH publique si fournie à la commande)
+- Clé SSH sur le poste du mainteneur (`ssh-keygen -t ed25519`, avec phrase de passe), copiée hors du poste (gestionnaire de mots de passe ou Drive ; la phrase de passe ailleurs)
 - Compte DuckDNS (https://www.duckdns.org) avec un sous-domaine
 - Compte Brevo avec une clé API et un expéditeur validé
 - Compte Backblaze B2 avec un bucket privé `macaisse-backups` (nom unique chez B2) et une application key limitée à ce bucket
@@ -43,8 +48,9 @@ Rôles PostgreSQL (créés automatiquement au premier démarrage par `scripts/po
 
 ```bash
 # 1. Première connexion : Contabo livre le VPS avec le seul compte root.
-#    Si aucune clé SSH n'a été fournie à la commande, l'installer depuis le poste
+#    Sur le poste, créer la clé si besoin, puis l'installer sur le serveur
 #    (demande le mot de passe root reçu par email) :
+ssh-keygen -t ed25519 -C "mac-perso"  # seulement si ~/.ssh/id_ed25519 n'existe pas
 ssh-copy-id root@<IP_VPS>
 ssh root@<IP_VPS>                    # doit se connecter sans mot de passe
 sudo apt update && sudo apt upgrade -y
@@ -52,7 +58,7 @@ sudo apt update && sudo apt upgrade -y
 # 2. Créer l'utilisateur deploy (commun à tous les projets du serveur), avec la même clé SSH
 sudo adduser --disabled-password --gecos "" deploy
 sudo usermod -aG sudo deploy
-sudo passwd deploy                     # mot de passe pour sudo uniquement
+sudo passwd deploy                     # mot de passe pour sudo uniquement : le noter tout de suite
 sudo mkdir -p /home/deploy/.ssh
 sudo cp /root/.ssh/authorized_keys /home/deploy/.ssh/
 sudo chown -R deploy:deploy /home/deploy/.ssh
@@ -74,14 +80,18 @@ sudo ufw allow http
 sudo ufw allow https
 sudo ufw enable
 
-# 5. Mises à jour de sécurité automatiques
+# 5. Mises à jour de sécurité automatiques, et fuseau UTC (Contabo ne livre pas
+#    toujours en UTC ; le cron des sauvegardes est réglé en UTC)
 sudo apt install -y unattended-upgrades
-sudo dpkg-reconfigure -plow unattended-upgrades
+sudo dpkg-reconfigure -plow unattended-upgrades   # répondre « Oui »
+sudo timedatectl set-timezone Etc/UTC
 
 # 6. Docker
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker deploy
+[ -f /var/run/reboot-required ] && sudo reboot      # si l'apt upgrade l'exige
 # Se reconnecter en deploy à partir d'ici : ssh deploy@<IP_VPS>
+# (« Connection refused » pendant ~1 min après un reboot : SSH n'est pas encore démarré)
 
 # 7. DuckDNS : sur https://www.duckdns.org, saisir <IP_VPS> dans le champ
 #    « current ip » du sous-domaine puis « update ip ». L'IP d'un VPS ne change
@@ -92,14 +102,35 @@ dig +short macaisse-api.duckdns.org                 # doit afficher <IP_VPS>
 git clone https://github.com/kabdoullah/pos-mobile.git ~/pos-mobile
 cd ~/pos-mobile
 
-# 9. Configurer l'environnement
-cp .env.example .env
-chmod 600 .env
-openssl rand -hex 32                 # une fois par secret
-nano .env
+# 9. Configurer l'environnement : le modèle, puis les secrets générés sur place
+#    (hexadécimal : aucun caractère à échapper dans les URL de connexion)
+cp .env.example .env && chmod 600 .env
+PG=$(openssl rand -hex 24); APP=$(openssl rand -hex 24)
+sed -i \
+  -e "s|^API_DOMAIN=.*|API_DOMAIN=macaisse-api.duckdns.org|" \
+  -e "s|^APP_FRONTEND_URL=.*|APP_FRONTEND_URL=https://macaisse-api.duckdns.org|" \
+  -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$PG|" \
+  -e "s|^POS_APP_PASSWORD=.*|POS_APP_PASSWORD=$APP|" \
+  -e "s|<POSTGRES_PASSWORD>|$PG|" \
+  -e "s|<POS_APP_PASSWORD>|$APP|" \
+  -e "s|^JWT_SECRET_KEY=.*|JWT_SECRET_KEY=$(openssl rand -hex 32)|" \
+  -e "s|^ADMIN_JWT_SECRET=.*|ADMIN_JWT_SECRET=$(openssl rand -hex 32)|" \
+  .env
+unset PG APP
+grep -o 'pos_app:' .env              # DATABASE_URL doit utiliser pos_app
+nano .env                            # compléter le reste (ci-dessous)
 ```
 
-Dans `.env` : `API_DOMAIN=macaisse-api.duckdns.org`, `POSTGRES_PASSWORD` et `POS_APP_PASSWORD` (deux valeurs différentes), recopiées dans `MIGRATION_DATABASE_URL` (rôle `pos`) et `DATABASE_URL` (rôle `pos_app`), `JWT_SECRET_KEY`, `ADMIN_JWT_SECRET` (différent), Brevo, `APP_FRONTEND_URL=https://macaisse-api.duckdns.org`, `CORS_ORIGINS` (URL Netlify du backoffice), empreintes Android. Garder `CLIENT_IP_HEADER` vide et `TRUSTED_PROXY_COUNT=1` (Caddy est le seul proxy).
+À compléter à la main dans `.env` : `SUPERADMIN_*`, `ADMIN_EMAIL` / `ADMIN_PASSWORD`, Brevo (`BREVO_API_KEY`, `MAIL_FROM_EMAIL`, sinon `EMAIL_ENABLED=false`), `CORS_ORIGINS` (URL Netlify du backoffice), `ANDROID_CERT_SHA256_FINGERPRINTS` (Play Console → Tester et publier → Configuration → Signature de l'application → SHA-256 du certificat de la clé de signature), `SUPPORT_*`, `MIN_APP_BUILD`. Garder `CLIENT_IP_HEADER` vide et `TRUSTED_PROXY_COUNT=1` (Caddy est le seul proxy).
+
+Reprendre des valeurs d'un ancien `.env` (export d'un autre hébergeur) : ne copier que les variables applicatives (jamais `DATABASE_URL`, les secrets JWT, `APP_FRONTEND_URL`, `CLIENT_IP_HEADER`, `TRUSTED_PROXY_COUNT`), dans un fichier `~/a-fusionner.env`, puis :
+
+```bash
+grep -E '^[A-Z_]+=' ~/a-fusionner.env | while IFS= read -r line; do
+  key=${line%%=*}; sed -i "/^${key}=/d" .env; printf '%s\n' "$line" >> .env
+done
+shred -u ~/a-fusionner.env
+```
 
 ```bash
 # 10. Lancer le stack (build de l'image, migrations au démarrage de l'API)
@@ -112,7 +143,10 @@ scripts/check-db-roles.sh            # doit afficher OK
 
 # 12. Vérifier depuis l'extérieur
 curl https://macaisse-api.duckdns.org/health
+curl https://macaisse-api.duckdns.org/.well-known/assetlinks.json   # doit lister ci.pos.macaisse et l'empreinte
 ```
+
+Brevo : la clé API refuse les IP inconnues. Ajouter `<IP_VPS>` sur https://app.brevo.com/security/authorised_ips (sinon chaque email échoue en 401 « unrecognised IP address »).
 
 Puis mettre en place les sauvegardes (section [Backups et restauration](#backups-et-restauration)) avant d'ouvrir le service.
 
@@ -130,6 +164,11 @@ Puis mettre en place les sauvegardes (section [Backups et restauration](#backups
 - **L'API redémarre en boucle avec `password authentication failed`** : les mots de passe de `DATABASE_URL` / `MIGRATION_DATABASE_URL` ne correspondent pas à `POS_APP_PASSWORD` / `POSTGRES_PASSWORD`. Attention : ces deux variables ne sont lues qu'à la création du volume. Pour changer un mot de passe ensuite : `docker compose exec postgres psql -U pos -c "ALTER ROLE pos_app PASSWORD '…'"`.
 - **L'API redémarre en boucle avec `UnsafeDbRoleError`** : `DATABASE_URL` utilise un rôle qui contourne la RLS (superutilisateur, BYPASSRLS ou propriétaire des tables, typiquement `pos`). L'API refuse de démarrer en staging/production dans ce cas : mettre `pos_app` dans `DATABASE_URL`.
 - **`permission denied for table …` dans les logs de l'API** : rejouer `docker compose exec postgres bash /docker-entrypoint-initdb.d/10-create-app-role.sh` puis `scripts/check-db-roles.sh`.
+- **`docker compose` : « required variable API_DOMAIN is missing a value »** alors que les mots de passe aussi manquent : `.env` n'a pas été créé à partir de `.env.example` (fichier collé à la main, mauvais dossier). Le mettre de côté, refaire l'étape 9 et y fusionner l'ancien fichier.
+- **`ssh: connect to host … port 22: Connection refused`** : le serveur redémarre (attendre une minute). Si ça dure : console VNC du panneau Contabo.
+- **Mot de passe de `deploy` oublié** : se connecter en root (SSH tant que l'étape 3 n'est pas faite, sinon console VNC du panneau Contabo avec le mot de passe root) puis `passwd deploy`.
+- **Logs de l'API : `verification_email_send_failed` … `401` … `unrecognised IP address`** : autoriser l'IP du VPS dans Brevo (ci-dessus). Aucun redémarrage nécessaire.
+- **`/.well-known/assetlinks.json` renvoie `[]`** : `ANDROID_CERT_SHA256_FINGERPRINTS` est vide. Le renseigner (format `["AB:CD:…"]`) puis `docker compose up -d api` ; sinon le lien de réinitialisation du mot de passe s'ouvre dans le navigateur au lieu de l'app.
 - **API renvoie 502** : `docker compose ps` et `docker compose logs api` (Caddy attend que l'API soit `healthy`).
 
 ## Déploiement d'une nouvelle version
@@ -192,6 +231,15 @@ docker compose up -d api
 
 **Attention** : une migration qui supprime des données n'est pas réversible par `downgrade`. Dans ce cas, restaurer la sauvegarde faite à l'étape 1.
 
+### Publier une version de l'app mobile
+
+L'URL de l'API (`apiUrl` dans `lib/main.dart` et `lib/main_prod.dart`) et l'hôte de l'App Link (`AndroidManifest.xml`) sont écrits en dur dans l'app `pos-mobile-app` : changer d'adresse impose une nouvelle version sur les deux stores.
+
+1. Déployer d'abord le backend (avec ses migrations), puis publier l'app : une app plus récente que l'API appellerait des routes qui n'existent pas encore.
+2. Avant de construire : `curl https://macaisse-api.duckdns.org/.well-known/assetlinks.json` liste l'empreinte Android (sinon les App Links ne se vérifient pas).
+3. Publier sur le Play Store **et** l'App Store (même numéro de version et de build).
+4. Seulement quand les deux stores ont validé la version : `MIN_APP_BUILD=<build>` dans `.env`, puis `docker compose up -d api`. Les versions plus anciennes affichent alors l'écran de mise à jour obligatoire. Le faire plus tôt bloquerait des utilisateurs sans mise à jour à installer.
+
 ## Backups et restauration
 
 ### Contexte
@@ -208,10 +256,20 @@ Sur la machine du mainteneur (une seule fois) :
 
 ```bash
 gpg --quick-gen-key "POS Backups <adresse-du-mainteneur>" rsa4096 encrypt never
-gpg --export --armor "POS Backups" > pos-backups.pub.asc
-scp pos-backups.pub.asc deploy@<IP_VPS>:~
-# Sauvegarder la clé privée hors ligne (gpg --export-secret-keys --armor …) :
-# sans elle, aucune sauvegarde ne peut être restaurée.
+gpg --fingerprint "POS Backups"      # noter l'empreinte (40 caractères hexadécimaux) : <EMPREINTE>
+
+# La clé ne doit pas expirer : une clé expirée fait échouer chaque sauvegarde.
+# Si `gpg --list-keys` affiche « expires » (clé créée sans « never ») :
+gpg --quick-set-expire <EMPREINTE> never
+gpg --quick-set-expire <EMPREINTE> never '*'
+
+gpg --export --armor <EMPREINTE> > ~/pos-backups.pub.asc
+scp ~/pos-backups.pub.asc deploy@<IP_VPS>:~
+
+# Clé privée : à ranger hors du poste (gestionnaire de mots de passe ou Drive),
+# phrase de passe ailleurs. Sans elle, aucune sauvegarde ne peut être restaurée.
+gpg --export-secret-keys --armor <EMPREINTE> > ~/Desktop/pos-backups-PRIVEE.asc
+# … la ranger, puis : rm ~/Desktop/pos-backups-PRIVEE.asc
 ```
 
 Sur le VPS :
@@ -219,17 +277,31 @@ Sur le VPS :
 ```bash
 sudo apt install -y gnupg rclone
 gpg --import ~/pos-backups.pub.asc
-gpg --list-keys                      # noter l'adresse ou l'empreinte de la clé
+gpg --list-keys                      # « POS Backups », sans date d'expiration
 
-# Remote B2 nommé « b2 » (keyID + applicationKey de la clé B2, en interactif
-# pour ne pas les laisser dans l'historique du shell)
+# Remote B2 nommé « b2 », en interactif pour ne pas laisser la clé dans
+# l'historique du shell : n → name b2 → Storage b2 → account = keyID →
+# key = applicationKey → hard_delete : Entrée → advanced : n → y → q.
+# La fin de rclone config affiche la clé en clair : ne pas copier cette sortie.
 rclone config
 rclone lsd b2:                       # doit lister le bucket macaisse-backups
 ```
 
-Dans `.env` : `BACKUP_GPG_RECIPIENT=<adresse ou empreinte>`, `BACKUP_RCLONE_DEST=b2:macaisse-backups`, `BACKUP_DIR=/home/deploy/backups/pos-mobile`.
+Dans `.env` :
 
-Sur Backblaze, dans les réglages du bucket `macaisse-backups` : règle de cycle de vie personnalisée, fichiers masqués après 30 jours et supprimés 1 jour plus tard.
+```bash
+sed -i \
+  -e "s|^BACKUP_GPG_RECIPIENT=.*|BACKUP_GPG_RECIPIENT=<EMPREINTE>|" \
+  -e "s|^BACKUP_RCLONE_DEST=.*|BACKUP_RCLONE_DEST=b2:macaisse-backups|" \
+  -e "s|^BACKUP_DIR=.*|BACKUP_DIR=/home/deploy/backups/pos-mobile|" \
+  .env
+```
+
+Sur Backblaze :
+
+- Bucket `macaisse-backups` : **Private**. Les noms de bucket sont uniques pour tous les clients B2 : en choisir un autre si celui-ci est pris, et l'utiliser partout.
+- Lifecycle Settings → règle personnalisée, préfixe vide : *Days till hide* 30, *Days till delete* 1.
+- Application Keys → clé limitée au seul bucket, *Read and Write*. L'applicationKey ne s'affiche qu'une fois : la ranger dans le gestionnaire de mots de passe.
 
 ```bash
 # Première sauvegarde, puis restauration de test (section ci-dessous)
@@ -240,6 +312,27 @@ scripts/backup-now.sh
 timedatectl | grep "Time zone"       # doit afficher Etc/UTC
 echo '0 2 * * * deploy /home/deploy/pos-mobile/scripts/backup-daily.sh >> /home/deploy/backups/pos-mobile/backup.log 2>&1' \
   | sudo tee /etc/cron.d/pos-backup
+
+# Tester tout de suite avec l'environnement minimal de cron (sans attendre 02:00)
+env -i HOME=/home/deploy PATH=/usr/bin:/bin \
+  bash -c '/home/deploy/pos-mobile/scripts/backup-daily.sh >> /home/deploy/backups/pos-mobile/backup.log 2>&1'
+tail -n 3 ~/backups/pos-mobile/backup.log  # dernière ligne : « … sauvegarde OK : … »
+rclone ls b2:macaisse-backups              # un fichier dans manual/ et un dans daily/
+```
+
+`backup.log` n'existe qu'après la première exécution du cron (ou du test ci-dessus).
+
+### Remplacer la clé B2
+
+À faire immédiatement si la clé a été affichée ou copiée quelque part (sortie de `rclone config`, capture, message) :
+
+1. Backblaze → Application Keys : créer une nouvelle clé (même bucket, *Read and Write*), puis **supprimer l'ancienne**.
+2. Sur le VPS, avec une espace en début de ligne (la commande n'entre pas dans l'historique bash d'Ubuntu) et la sortie masquée :
+
+```bash
+ rclone config update b2 account <NOUVEAU_KEYID> key <NOUVELLE_APPLICATIONKEY> > /dev/null
+rclone lsd b2:                       # doit lister macaisse-backups
+scripts/backup-now.sh                # vérifie l'envoi avec la nouvelle clé
 ```
 
 ### Procédure de backup manuel
@@ -257,11 +350,15 @@ Le fichier est créé dans `~/backups/pos-mobile/manual/` et copié dans `b2:mac
 ### Procédure de restauration
 
 ```bash
-# 1. Sur la machine du mainteneur (clé privée) : récupérer et déchiffrer
-rclone copy b2:macaisse-backups/daily/pos-<DATE>.dump.gpg ~/restore/   # ou téléchargement depuis l'interface B2
-gpg --decrypt ~/restore/pos-<DATE>.dump.gpg > ~/restore/pos.dump
+# 1. Sur la machine du mainteneur (clé privée) : récupérer et déchiffrer.
+#    Copie locale du VPS (7 derniers jours), sinon téléchargement depuis
+#    l'interface B2 (ou rclone copy b2:macaisse-backups/daily/… si rclone est installé)
+mkdir -p ~/restore
+scp deploy@<IP_VPS>:backups/pos-mobile/daily/pos-<DATE>.dump.gpg ~/restore/
+gpg --decrypt ~/restore/pos-<DATE>.dump.gpg > ~/restore/pos.dump   # phrase de passe de la clé
 ssh deploy@<IP_VPS> mkdir -p restore
 scp ~/restore/pos.dump deploy@<IP_VPS>:~/restore/
+rm ~/restore/pos.dump                # macOS n'a pas shred
 
 # 2. Sur le VPS : arrêter l'API pour éviter les écritures
 cd ~/pos-mobile
@@ -272,8 +369,10 @@ docker compose exec postgres createdb -U pos pos_restore
 docker compose exec -T postgres pg_restore -U pos -d pos_restore --no-owner \
   --exit-on-error --single-transaction < ~/restore/pos.dump   # tout ou rien
 
-# 4. Vérifier les données
-docker compose exec postgres psql -U pos pos_restore -c "SELECT COUNT(*) FROM stores;"
+# 4. Vérifier les données (comparer avec la base en service : mêmes chiffres
+#    au moment de la sauvegarde)
+docker compose exec postgres psql -U pos pos_restore -c "SELECT (SELECT count(*) FROM users) AS users, (SELECT count(*) FROM stores) AS stores;"
+docker compose exec postgres psql -U pos pos -c "SELECT (SELECT count(*) FROM users) AS users, (SELECT count(*) FROM stores) AS stores;"
 
 # 5. Échanger les bases
 docker compose exec postgres psql -U pos -d postgres -c "ALTER DATABASE pos RENAME TO pos_old;"
@@ -287,14 +386,14 @@ scripts/check-db-roles.sh
 docker compose up -d api
 curl https://macaisse-api.duckdns.org/health
 
-# 8. Supprimer le dump en clair (VPS et machine du mainteneur), puis pos_old une fois sûr
+# 8. Supprimer le dump en clair du VPS (déjà supprimé du poste à l'étape 1), puis pos_old une fois sûr
 shred -u ~/restore/pos.dump
 # docker compose exec postgres dropdb -U pos pos_old
 ```
 
 ### Test de restauration mensuel
 
-**Obligatoire** : tester la restauration une fois par mois, **sans arrêter l'API** : étapes 1, 3 et 4 uniquement (pas l'étape 2), puis `docker compose exec postgres dropdb -U pos pos_restore` et `shred -u ~/restore/pos.dump` sur les deux machines. Un backup non testé n'est pas un backup. Noter chaque test dans un journal.
+**Obligatoire** : tester la restauration une fois par mois, **sans arrêter l'API** : étapes 1, 3 et 4 uniquement (pas l'étape 2), puis `docker compose exec postgres dropdb -U pos pos_restore` et `shred -u ~/restore/pos.dump` sur le VPS. Un backup non testé n'est pas un backup. Noter chaque test dans le journal de [serveur-production.md](serveur-production.md).
 
 ## Monitoring et alerting
 

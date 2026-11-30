@@ -1,0 +1,124 @@
+# Serveur de production
+
+> État réel du serveur qui héberge l'API, à tenir à jour à chaque changement. Les procédures (comment faire) sont dans le [runbook](runbook.md) ; la décision d'hébergement dans l'[ADR-0018](adr/0018-hebergement-vps-contabo.md).
+>
+> Dernière mise à jour : 30 novembre 2026 (mise en service).
+
+Aucun secret dans ce fichier (le dépôt est public) : seulement où chaque secret est rangé.
+
+## Vue d'ensemble
+
+| Élément | Valeur |
+| --- | --- |
+| URL de l'API | `https://macaisse-api.duckdns.org` (`/health`, `/docs`) |
+| Hébergeur | Contabo, offre « Cloud VPS 4 » |
+| Ressources | 8 Go RAM, 100 Go de disque, pas de swap |
+| Système | Ubuntu 24.04 LTS, fuseau `Etc/UTC` |
+| IP | IPv4 fixe, visible dans le panneau Contabo (`dig +short macaisse-api.duckdns.org`) |
+| Nom d'hôte | `vmi3801360` (attribué par Contabo) |
+| DNS | Sous-domaine DuckDNS `macaisse-api`, enregistrement A fixé à la main sur l'IP du VPS |
+| Certificat TLS | Let's Encrypt, obtenu et renouvelé par Caddy |
+
+Le serveur est prévu pour accueillir d'autres projets que `pos-mobile` (voir [Plusieurs projets sur le serveur](#plusieurs-projets-sur-le-serveur)).
+
+## Accès
+
+| Élément | Réglage |
+| --- | --- |
+| Utilisateur | `deploy` (groupes `sudo` et `docker`), commun à tous les projets du serveur |
+| Connexion | SSH par clé uniquement : `ssh deploy@<IP_VPS>` |
+| root | connexion SSH interdite ; mot de passe root (email de livraison Contabo) utilisable seulement via la console VNC du panneau |
+| Durcissement SSH | `/etc/ssh/sshd_config.d/00-hardening.conf` : `PermitRootLogin no`, `PasswordAuthentication no` |
+| Pare-feu | `ufw` : entrant refusé sauf OpenSSH (22), 80/tcp, 443 (TCP et UDP pour HTTP/3) ; pas de pare-feu réseau Contabo |
+| Mises à jour | `unattended-upgrades` (correctifs de sécurité automatiques) |
+| Secours | Console VNC du panneau https://my.contabo.com |
+
+Clé SSH du mainteneur : `~/.ssh/id_ed25519` sur son Mac, avec phrase de passe ; une copie est rangée hors du Mac, la phrase de passe ailleurs. Le mot de passe `sudo` de `deploy` est dans le gestionnaire de mots de passe du mainteneur.
+
+## Ce qui tourne
+
+Dépôt cloné dans `/home/deploy/pos-mobile` (branche `main`, dépôt public, pas de clé de déploiement). Docker Engine 29 et Docker Compose v5, installés par `get.docker.com`.
+
+| Service | Image | Exposition |
+| --- | --- | --- |
+| `caddy` | `caddy:2.11-alpine` | 80 et 443 publics |
+| `api` | construite sur le VPS depuis le `Dockerfile` | aucune (joignable par Caddy seulement) |
+| `postgres` | `postgres:17.11-alpine` | `127.0.0.1:5432` (local au serveur) |
+
+- Base `pos`. Rôles : `pos` (superutilisateur, migrations et sauvegardes) et `pos_app` (API, soumis à la RLS). `scripts/check-db-roles.sh` doit afficher `OK`.
+- Les migrations Alembic s'appliquent au démarrage du conteneur `api` (rôle `pos`, `MIGRATION_DATABASE_URL`).
+- Logs Docker en rotation (json-file) : `docker compose logs api`.
+
+## Configuration
+
+`/home/deploy/pos-mobile/.env` (droits `600`), construit depuis `.env.example` :
+
+| Groupe | Origine des valeurs |
+| --- | --- |
+| `POSTGRES_PASSWORD`, `POS_APP_PASSWORD`, `JWT_SECRET_KEY`, `ADMIN_JWT_SECRET` | générés sur le serveur (`openssl rand -hex`) à la mise en service ; ils n'existent que dans ce fichier |
+| `DATABASE_URL` (`pos_app`), `MIGRATION_DATABASE_URL` (`pos`) | construits à partir des deux mots de passe ci-dessus |
+| `API_DOMAIN`, `APP_FRONTEND_URL` | `macaisse-api.duckdns.org` |
+| Brevo, `ADMIN_*`, `CORS_ORIGINS`, `ANDROID_*`, `SUPPORT_*`, `MIN_APP_BUILD` | repris de l'ancien hébergement Render |
+| `SUPERADMIN_*` | saisis à la mise en service |
+| `CLIENT_IP_HEADER` vide, `TRUSTED_PROXY_COUNT=1` | Caddy est le seul proxy |
+| `BACKUP_*` | voir ci-dessous |
+
+Les mots de passe Postgres ne sont lus qu'à la création du volume : pour les changer ensuite, voir le troubleshooting du runbook.
+
+## Sauvegardes
+
+| Élément | Valeur |
+| --- | --- |
+| Planification | `/etc/cron.d/pos-backup` : tous les jours à 02:00 UTC (= heure d'Abidjan), utilisateur `deploy` |
+| Script | `scripts/backup-daily.sh` → `scripts/backup-now.sh daily` |
+| Copie locale | `/home/deploy/backups/pos-mobile/{daily,manual}/`, 7 jours pour `daily` |
+| Journal | `/home/deploy/backups/pos-mobile/backup.log` |
+| Copie distante | Backblaze B2, bucket privé `macaisse-backups`, préfixes `daily/` et `manual/`, cycle de vie 30 jours |
+| Accès B2 | remote rclone `b2` dans `/home/deploy/.config/rclone/rclone.conf`, application key limitée au bucket (Read and Write) |
+| Chiffrement | GPG, clé « POS Backups », empreinte `CAB3E2AACD7EEFF2E5F95E941C2C9FB98B374465` (ed25519/cv25519, sans expiration) |
+| Clé publique | trousseau GPG de `deploy` sur le VPS |
+| Clé privée | **jamais sur le VPS** : trousseau GPG du Mac du mainteneur + copie hors du Mac ; phrase de passe rangée séparément |
+
+Sans la clé privée et sa phrase de passe, aucune sauvegarde n'est restaurable.
+
+## Comptes externes
+
+| Service | Usage | Point d'attention |
+| --- | --- | --- |
+| Contabo (https://my.contabo.com) | VPS, console VNC, redémarrage | — |
+| DuckDNS (https://www.duckdns.org) | sous-domaine `macaisse-api` | si l'IP du VPS change, la mettre à jour à la main |
+| Backblaze B2 | sauvegardes | une seule application key active, limitée au bucket |
+| Brevo | emails (vérification, réinitialisation) | l'IP du VPS doit être dans *Authorised IPs* |
+| Google Play Console | app Android `ci.pos.macaisse` | empreinte SHA-256 de signature → `ANDROID_CERT_SHA256_FINGERPRINTS` |
+| App Store Connect | app iOS | — |
+| GitHub `kabdoullah/pos-mobile` (public) | code, CI | aucun déploiement automatique |
+
+## Plusieurs projets sur le serveur
+
+Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : un deuxième projet avec son propre Caddy ne pourra pas démarrer. Avant d'en ajouter un : sortir Caddy dans un reverse proxy commun à tous les projets (un `Caddyfile` avec un bloc par domaine, réseau Docker partagé) et publier le Postgres de chaque projet sur un port distinct, ou pas du tout. Chaque projet garde son dossier (`~/<projet>`) et ses sauvegardes (`~/backups/<projet>`).
+
+## Journal
+
+### 2026-11-30 — mise en service
+
+- VPS Contabo livré (Ubuntu 24.04.5). Clé SSH ed25519 créée sur le Mac du mainteneur et installée avec `ssh-copy-id`.
+- Utilisateur `deploy` créé, SSH durci (root et mot de passe interdits), `ufw` (22, 80, 443), `unattended-upgrades`, Docker, passage en UTC (le serveur n'était pas en UTC à la livraison).
+- Sous-domaine DuckDNS `macaisse-api` pointé sur l'IP du VPS.
+- Backend : `feat/deploy-vps` fusionné dans `main` et poussé (6ddc81f), cloné sur le VPS, `.env` généré, `docker compose up -d --build` : 16 migrations appliquées, `check-db-roles.sh` OK, `/health` OK avec certificat Let's Encrypt. Base neuve : les données de test Neon n'ont pas été importées.
+- Sauvegardes : clé GPG créée (expiration retirée), bucket B2, rclone, première sauvegarde manuelle, restauration de test réussie (mêmes comptages `users` / `stores` que la base en service), cron installé.
+- App mobile : URL de l'API et hôte de l'App Link passés à `macaisse-api.duckdns.org`, version 1.7.1+15 (PR #34 de `pos-mobile-app`).
+
+### À faire
+
+- [ ] Remplacer l'application key B2 (affichée en clair pendant la configuration de rclone) et supprimer l'ancienne — procédure « Remplacer la clé B2 » du runbook.
+- [ ] Autoriser l'IP du VPS dans Brevo (premier envoi refusé en 401).
+- [ ] Renseigner `ANDROID_CERT_SHA256_FINGERPRINTS` : `/.well-known/assetlinks.json` renvoie `[]`.
+- [ ] Publier la 1.7.1 (15) sur le Play Store et l'App Store, puis `MIN_APP_BUILD=15`.
+- [ ] Moniteur UptimeRobot sur `/health` (toutes les 5 min).
+- [ ] Vérifier la première sauvegarde du cron dans `backup.log`.
+
+### Tests de restauration
+
+| Date | Sauvegarde testée | Résultat |
+| --- | --- | --- |
+| 2026-11-30 | `manual/pos-2026-11-30T122448Z.dump.gpg` | OK (comptages identiques) |

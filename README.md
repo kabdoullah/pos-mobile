@@ -62,6 +62,6 @@ Migrations: RLS policies and triggers are not autodetected — write them by han
 ## Docs
 
 - Guidelines: `CLAUDE.md`
-- API: `docs/api.md` · data model: `docs/data-model.md` · runbook: `docs/runbook.md`
+- API: `docs/api.md` · data model: `docs/data-model.md` · runbook: `docs/runbook.md` · production server: `docs/serveur-production.md`
 - Architecture decisions: `docs/adr/`
 - Public pages (GitHub Pages, served from `docs/`): [privacy policy](https://kabdoullah.github.io/pos-mobile/privacy-policy), [account deletion](https://kabdoullah.github.io/pos-mobile/account-deletion)
