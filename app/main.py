@@ -103,7 +103,7 @@ app.openapi = _custom_openapi  # type: ignore[method-assign]
 
 @app.get("/health", tags=["system"])
 async def health() -> dict[str, str | int]:
-    """Health check utilisé par Docker, UptimeRobot et l'app mobile.
+    """Health check utilisé par Docker, Caddy et l'app mobile.
 
     L'app l'appelle au lancement (réveil du serveur) et y lit
     ``min_app_build`` pour imposer une mise à jour.

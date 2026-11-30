@@ -121,7 +121,16 @@ grep -o 'pos_app:' .env              # DATABASE_URL doit utiliser pos_app
 nano .env                            # compléter le reste (ci-dessous)
 ```
 
-À compléter à la main dans `.env` : `SUPERADMIN_*`, `ADMIN_EMAIL` / `ADMIN_PASSWORD`, Brevo (`BREVO_API_KEY`, `MAIL_FROM_EMAIL`, sinon `EMAIL_ENABLED=false`), `CORS_ORIGINS` (URL Netlify du backoffice), `ANDROID_CERT_SHA256_FINGERPRINTS` (Play Console → Tester et publier → Configuration → Signature de l'application → SHA-256 du certificat de la clé de signature), `SUPPORT_*`, `MIN_APP_BUILD`. Garder `CLIENT_IP_HEADER` vide et `TRUSTED_PROXY_COUNT=1` (Caddy est le seul proxy).
+À compléter à la main dans `.env` : `SUPERADMIN_*`, `ADMIN_EMAIL` / `ADMIN_PASSWORD`, Brevo (`BREVO_API_KEY`, `MAIL_FROM_EMAIL`, sinon `EMAIL_ENABLED=false`), `CORS_ORIGINS` (URL Netlify du backoffice), `ANDROID_CERT_SHA256_FINGERPRINTS` (Play Console → Tester et publier → Configuration → Signature de l'application → SHA-256 du certificat de la clé de signature ; format JSON obligatoire, voir ci-dessous), `SUPPORT_*`, `MIN_APP_BUILD`. Garder `CLIENT_IP_HEADER` vide et `TRUSTED_PROXY_COUNT=1` (Caddy est le seul proxy).
+
+Les variables `ANDROID_*` sont des listes JSON : crochets **et** guillemets doubles, le tout entre apostrophes. Une valeur mal formée fait planter l'API au démarrage (`SettingsError: error parsing value for field "android_cert_sha256_fingerprints"`, API en `Restarting`, Caddy en 502) :
+
+```
+ANDROID_PACKAGE_NAMES='["ci.pos.macaisse"]'
+ANDROID_CERT_SHA256_FINGERPRINTS='["89:88:ED:…:FB:12"]'
+```
+
+Après toute modification de `.env` : `docker compose up -d api`, puis vérifier `docker compose ps api` (`healthy`) et `/health`.
 
 Reprendre des valeurs d'un ancien `.env` (export d'un autre hébergeur) : ne copier que les variables applicatives (jamais `DATABASE_URL`, les secrets JWT, `APP_FRONTEND_URL`, `CLIENT_IP_HEADER`, `TRUSTED_PROXY_COUNT`), dans un fichier `~/a-fusionner.env`, puis :
 
@@ -168,7 +177,8 @@ Puis mettre en place les sauvegardes (section [Backups et restauration](#backups
 - **`ssh: connect to host … port 22: Connection refused`** : le serveur redémarre (attendre une minute). Si ça dure : console VNC du panneau Contabo.
 - **Mot de passe de `deploy` oublié** : se connecter en root (SSH tant que l'étape 3 n'est pas faite, sinon console VNC du panneau Contabo avec le mot de passe root) puis `passwd deploy`.
 - **Logs de l'API : `verification_email_send_failed` … `401` … `unrecognised IP address`** : autoriser l'IP du VPS dans Brevo (ci-dessus). Aucun redémarrage nécessaire.
-- **`/.well-known/assetlinks.json` renvoie `[]`** : `ANDROID_CERT_SHA256_FINGERPRINTS` est vide. Le renseigner (format `["AB:CD:…"]`) puis `docker compose up -d api` ; sinon le lien de réinitialisation du mot de passe s'ouvre dans le navigateur au lieu de l'app.
+- **API en `Restarting`, Caddy renvoie 502, logs : `SettingsError: error parsing value for field "…"`** : la variable citée de `.env` est mal formée, souvent une liste `ANDROID_*` sans guillemets (`[89:88:…]` au lieu de `'["89:88:…"]'`). Corriger la ligne, puis `docker compose up -d api`.
+- **`/.well-known/assetlinks.json` renvoie `[]`** : `ANDROID_CERT_SHA256_FINGERPRINTS` est vide. Le renseigner (format `'["AB:CD:…"]'`) puis `docker compose up -d api` ; sinon le lien de réinitialisation du mot de passe s'ouvre dans le navigateur au lieu de l'app.
 - **API renvoie 502** : `docker compose ps` et `docker compose logs api` (Caddy attend que l'API soit `healthy`).
 
 ## Déploiement d'une nouvelle version
@@ -401,7 +411,7 @@ shred -u ~/restore/pos.dump
 
 Au MVP, pas d'outil de monitoring sophistiqué (Grafana, Prometheus). On utilise :
 
-- **UptimeRobot** (gratuit) : ping HTTPS toutes les 5 min sur `/health`. Alerte par email si > 1 min de downtime.
+- **Pas de surveillance externe** (décision du mainteneur, 30 novembre 2026) : une panne n'est détectée qu'à la vérification manuelle ou au signalement d'un commerçant. Vérifier `curl https://macaisse-api.duckdns.org/health` après chaque intervention sur le serveur. Pour en ajouter une plus tard : un moniteur HTTPS gratuit (UptimeRobot ou équivalent) sur `/health`, toutes les 5 min, alerte par email.
 - **Logs Docker** : consultables via `docker compose logs -f api` quand on investigue un problème.
 - **Métriques système** : `htop`, `df -h`, `free -h` pour vérifier ponctuellement la santé du VPS.
 

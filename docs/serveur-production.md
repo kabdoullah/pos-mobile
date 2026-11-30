@@ -32,6 +32,7 @@ Le serveur est prévu pour accueillir d'autres projets que `pos-mobile` (voir [P
 | Pare-feu | `ufw` : entrant refusé sauf OpenSSH (22), 80/tcp, 443 (TCP et UDP pour HTTP/3) ; pas de pare-feu réseau Contabo |
 | Mises à jour | `unattended-upgrades` (correctifs de sécurité automatiques) |
 | Secours | Console VNC du panneau https://my.contabo.com |
+| Surveillance | aucune surveillance externe (décision du mainteneur) : vérifier `/health` après chaque intervention |
 
 Clé SSH du mainteneur : `~/.ssh/id_ed25519` sur son Mac, avec phrase de passe ; une copie est rangée hors du Mac, la phrase de passe ailleurs. Le mot de passe `sudo` de `deploy` est dans le gestionnaire de mots de passe du mainteneur.
 
@@ -112,9 +113,8 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 
 - [ ] Remplacer l'application key B2 (affichée en clair pendant la configuration de rclone) et supprimer l'ancienne — procédure « Remplacer la clé B2 » du runbook.
 - [ ] Autoriser l'IP du VPS dans Brevo (premier envoi refusé en 401).
-- [ ] Renseigner `ANDROID_CERT_SHA256_FINGERPRINTS` : `/.well-known/assetlinks.json` renvoie `[]`.
+- [x] Renseigner `ANDROID_CERT_SHA256_FINGERPRINTS` (une première valeur sans guillemets a fait planter l'API au redémarrage : 502 jusqu'à correction).
 - [ ] Publier la 1.7.1 (15) sur le Play Store et l'App Store, puis `MIN_APP_BUILD=15`.
-- [ ] Moniteur UptimeRobot sur `/health` (toutes les 5 min).
 - [ ] Vérifier la première sauvegarde du cron dans `backup.log`.
 
 ### Tests de restauration
