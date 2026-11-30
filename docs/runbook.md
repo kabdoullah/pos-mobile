@@ -36,7 +36,7 @@ Rôles PostgreSQL (créés automatiquement au premier démarrage par `scripts/po
 - VPS Contabo « Cloud VPS 4 » (8 Go RAM, 100 Go de disque), image Ubuntu 24.04 LTS, mot de passe root reçu par email (et clé SSH publique si fournie à la commande)
 - Compte DuckDNS (https://www.duckdns.org) avec un sous-domaine
 - Compte Brevo avec une clé API et un expéditeur validé
-- Compte Backblaze B2 avec un bucket `pos-backups` et une application key limitée à ce bucket
+- Compte Backblaze B2 avec un bucket privé `macaisse-backups` (nom unique chez B2) et une application key limitée à ce bucket
 - Paire de clés GPG du mainteneur pour les sauvegardes (voir [Mise en place des sauvegardes](#mise-en-place-des-sauvegardes))
 
 ### Étapes
@@ -224,12 +224,12 @@ gpg --list-keys                      # noter l'adresse ou l'empreinte de la clé
 # Remote B2 nommé « b2 » (keyID + applicationKey de la clé B2, en interactif
 # pour ne pas les laisser dans l'historique du shell)
 rclone config
-rclone lsd b2:                       # doit lister le bucket pos-backups
+rclone lsd b2:                       # doit lister le bucket macaisse-backups
 ```
 
-Dans `.env` : `BACKUP_GPG_RECIPIENT=<adresse ou empreinte>`, `BACKUP_RCLONE_DEST=b2:pos-backups`, `BACKUP_DIR=/home/deploy/backups/pos-mobile`.
+Dans `.env` : `BACKUP_GPG_RECIPIENT=<adresse ou empreinte>`, `BACKUP_RCLONE_DEST=b2:macaisse-backups`, `BACKUP_DIR=/home/deploy/backups/pos-mobile`.
 
-Sur Backblaze, dans les réglages du bucket `pos-backups` : règle de cycle de vie personnalisée, fichiers masqués après 30 jours et supprimés 1 jour plus tard.
+Sur Backblaze, dans les réglages du bucket `macaisse-backups` : règle de cycle de vie personnalisée, fichiers masqués après 30 jours et supprimés 1 jour plus tard.
 
 ```bash
 # Première sauvegarde, puis restauration de test (section ci-dessous)
@@ -252,13 +252,13 @@ cd ~/pos-mobile
 scripts/backup-now.sh
 ```
 
-Le fichier est créé dans `~/backups/manual/` et copié dans `b2:pos-backups/manual/`.
+Le fichier est créé dans `~/backups/pos-mobile/manual/` et copié dans `b2:macaisse-backups/manual/`.
 
 ### Procédure de restauration
 
 ```bash
 # 1. Sur la machine du mainteneur (clé privée) : récupérer et déchiffrer
-rclone copy b2:pos-backups/daily/pos-<DATE>.dump.gpg ~/restore/   # ou téléchargement depuis l'interface B2
+rclone copy b2:macaisse-backups/daily/pos-<DATE>.dump.gpg ~/restore/   # ou téléchargement depuis l'interface B2
 gpg --decrypt ~/restore/pos-<DATE>.dump.gpg > ~/restore/pos.dump
 ssh deploy@<IP_VPS> mkdir -p restore
 scp ~/restore/pos.dump deploy@<IP_VPS>:~/restore/
