@@ -33,7 +33,7 @@ Rôles PostgreSQL (créés automatiquement au premier démarrage par `scripts/po
 
 ### Prérequis
 
-- VPS Contabo « Cloud VPS 4 », image Ubuntu 24.04 LTS, mot de passe root reçu par email (et clé SSH publique si fournie à la commande)
+- VPS Contabo « Cloud VPS 4 » (8 Go RAM, 100 Go de disque), image Ubuntu 24.04 LTS, mot de passe root reçu par email (et clé SSH publique si fournie à la commande)
 - Compte DuckDNS (https://www.duckdns.org) avec un sous-domaine
 - Compte Brevo avec une clé API et un expéditeur validé
 - Compte Backblaze B2 avec un bucket `pos-backups` et une application key limitée à ce bucket

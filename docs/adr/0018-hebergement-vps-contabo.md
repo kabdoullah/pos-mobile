@@ -14,7 +14,7 @@ Contraintes : projet solo, budget minimal, isolation des boutiques par RLS Postg
 
 ## Décision
 
-- **Serveur** : VPS Contabo « Cloud VPS 4 », Ubuntu 24.04 LTS.
+- **Serveur** : VPS Contabo « Cloud VPS 4 » (8 Go RAM, 100 Go de disque), Ubuntu 24.04 LTS.
 - **Stack** : Docker Compose avec `caddy` (HTTPS Let's Encrypt), `api` (image construite depuis le `Dockerfile`) et `postgres` 17 sur le même serveur. `docker-compose.yml` est la config de prod ; `docker-compose.dev.yml` ajoute le rechargement à chaud pour le dev.
 - **Adresse** : sous-domaine gratuit DuckDNS (`macaisse-api.duckdns.org`), enregistrement A fixé une fois sur l'IP du VPS.
 - **Rôles PostgreSQL** : `pos` (superutilisateur, propriétaire des tables) pour les migrations et sauvegardes ; `pos_app` (ni superutilisateur, ni propriétaire, sans `BYPASSRLS`) pour l'API, créé par `scripts/postgres-init/10-create-app-role.sh`. `scripts/entrypoint.sh` applique les migrations avec `MIGRATION_DATABASE_URL`. `scripts/check-db-roles.sh` vérifie ces garanties et l'isolation.

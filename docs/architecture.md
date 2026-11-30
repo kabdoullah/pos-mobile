@@ -320,7 +320,7 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 
 ### Infrastructure cible
 
-- **VPS** : Contabo « Cloud VPS 4 »
+- **VPS** : Contabo « Cloud VPS 4 » (8 Go RAM, 100 Go de disque)
 - **OS** : Ubuntu 24.04 LTS
 - **Adresse** : `macaisse-api.duckdns.org` (DuckDNS), certificat Let's Encrypt géré par Caddy
 - **Orchestration** : Docker Compose (3 services : caddy, api, postgres 17) — `docker-compose.yml` pour la prod, `docker-compose.dev.yml` en surcouche pour le dev
