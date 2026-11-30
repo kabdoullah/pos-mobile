@@ -2,7 +2,6 @@
 
 from uuid import UUID, uuid4
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError, NotFoundError
@@ -27,7 +26,9 @@ class StoreService:
         if existing is not None:
             raise ConflictError("A store already exists for this user.", field="owner_id")
 
+        # Sous RLS, l'insertion n'est acceptée que dans le contexte de la boutique.
         store = Store(
+            id=uuid4(),
             owner_id=user_id,
             name=payload.name,
             address=payload.address,
@@ -35,12 +36,13 @@ class StoreService:
             vat_subject=payload.vat_subject,
             receipt_footer_text=payload.receipt_footer_text,
         )
+        await self.repo.set_store_context(store.id)
         return await self.repo.create(store)
 
     async def create_default_for_user(self, user_id: UUID) -> Store:
         """Crée une boutique vide avec les valeurs par défaut. Appelé à l'inscription."""
         store = Store(owner_id=user_id, name=_DEFAULT_STORE_NAME, id=uuid4())
-        await self.db.execute(text(f"SET LOCAL app.current_store_id = '{store.id}'"))
+        await self.repo.set_store_context(store.id)
         return await self.repo.create(store)
 
     async def get_for_user(self, user_id: UUID) -> Store:

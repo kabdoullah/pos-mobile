@@ -23,10 +23,26 @@ class StoreRepository:
         return result.scalar_one_or_none()
 
     async def get_by_owner_id(self, owner_id: UUID) -> Store | None:
-        """Retourne la boutique d'un utilisateur, ou None."""
-        stmt = select(Store).where(Store.owner_id == owner_id)
-        result = await self.db.execute(stmt)
-        return result.scalar_one_or_none()
+        """Retourne la boutique d'un utilisateur, ou None.
+
+        Sous RLS, une boutique n'est visible qu'une fois app.current_store_id
+        posé sur son id : on obtient d'abord l'id par store_id_for_owner
+        (SECURITY DEFINER), puis on pose le contexte pour la suite de la
+        transaction et on lit la boutique.
+        """
+        result = await self.db.execute(
+            text("SELECT store_id_for_owner(:owner_id)"), {"owner_id": owner_id}
+        )
+        store_id: UUID | None = result.scalar_one_or_none()
+        if store_id is None:
+            return None
+        await self.set_store_context(store_id)
+        return await self.get_by_id(store_id)
+
+    async def set_store_context(self, store_id: UUID) -> None:
+        """Pose app.current_store_id pour la transaction en cours (RLS)."""
+        # SET LOCAL n'accepte pas de paramètre bindé ; un UUID est sûr à inliner.
+        await self.db.execute(text(f"SET LOCAL app.current_store_id = '{store_id}'"))
 
     async def purge(self, store: Store) -> None:
         """Supprime la boutique et toutes ses données (fonction SQL purge_store, ADR-0011).
