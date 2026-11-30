@@ -148,6 +148,26 @@ class AdminPaymentRequestItem(PaymentRequestResponse):
     reviewed_by_email: str | None
 
 
+class AdminStoreSubscription(BaseModel):
+    """Abonnement d'une boutique vu par l'admin : état et demandes de paiement."""
+
+    plan: Plan
+    status: SubscriptionStatus
+    expires_at: datetime | None
+    paid_until: datetime | None
+    requests: list[PaymentRequestResponse]
+
+
+class SubscriptionMetrics(BaseModel):
+    """Indicateurs d'abonnement de la plateforme (montants en FCFA entiers)."""
+
+    stores_starter: int
+    stores_business: int
+    payments_pending: int
+    payments_approved_30d: int
+    revenue_30d_fcfa: int
+
+
 class AdminPaymentRequestPage(BaseModel):
     """Page de demandes."""
 

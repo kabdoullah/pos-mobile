@@ -130,6 +130,31 @@ class SubscriptionRepository:
         )
         return [dict(r) for r in rows.mappings()], int(total)
 
+    async def all_periods_covering(self, moment: datetime) -> list[Subscription]:
+        """Périodes actives à [moment], toutes boutiques (session admin)."""
+        rows = await self.db.execute(
+            select(Subscription).where(
+                Subscription.starts_at <= moment, Subscription.expires_at > moment
+            )
+        )
+        return list(rows.scalars())
+
+    async def payment_stats(self, since: datetime) -> dict[str, int]:
+        """Demandes en attente, et paiements validés depuis [since] (session admin)."""
+        approved = (PaymentRequest.status == "approved") & (PaymentRequest.reviewed_at >= since)
+        row = (
+            await self.db.execute(
+                select(
+                    func.count().filter(PaymentRequest.status == "pending").label("pending"),
+                    func.count().filter(approved).label("approved"),
+                    func.coalesce(func.sum(PaymentRequest.amount_fcfa).filter(approved), 0).label(
+                        "revenue"
+                    ),
+                )
+            )
+        ).one()
+        return {"pending": row.pending, "approved": row.approved, "revenue": int(row.revenue)}
+
     async def store_owner(self, store_id: UUID) -> dict[str, Any] | None:
         """Nom de la boutique et compte propriétaire (pour le journal admin)."""
         row = (

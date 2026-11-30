@@ -168,11 +168,14 @@ async def issue_password_reset_link(
 async def list_audit_log(
     db: AdminDbSession,
     store_id: UUID | None = None,
+    action: schemas.AuditAction | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> schemas.AuditPage:
-    """Connexions, suspensions, réactivations et liens de reset, du plus récent au plus ancien."""
-    return await AdminService(db).list_audit(store_id=store_id, limit=limit, offset=offset)
+    """Actions admin du plus récent au plus ancien, filtrables par boutique et par action."""
+    return await AdminService(db).list_audit(
+        store_id=store_id, action=action, limit=limit, offset=offset
+    )
 
 
 # ---------------------------------------------------------------- abonnements

@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field
 
+from app.modules.subscriptions.schemas import AdminStoreSubscription, SubscriptionMetrics
+
 
 class AdminLoginRequest(BaseModel):
     """Identifiants de connexion admin."""
@@ -36,6 +38,7 @@ class PlatformMetrics(BaseModel):
     sales_today_amount: str
     sales_7d_count: int
     sales_7d_amount: str
+    subscriptions: SubscriptionMetrics
 
 
 class AdminStoreItem(BaseModel):
@@ -128,6 +131,7 @@ class AdminStoreDetail(AdminStoreItem):
     products_count: int
     sales_30d_count: int
     sales_30d_amount: str
+    subscription: AdminStoreSubscription
     history: list[AuditEntry]
 
 
