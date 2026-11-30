@@ -133,3 +133,19 @@ async def test_deleting_admin_keeps_entries(admin_client: _Admin, db_session: As
 @pytest.mark.asyncio
 async def test_audit_requires_admin(client: AsyncClient) -> None:
     assert (await client.get("/api/v1/admin/audit-log")).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_audit_log_filters_by_action(admin_client: _Admin, db_session: AsyncSession) -> None:
+    client, headers = admin_client
+    _, a = await create_numbered_store(db_session, 1)
+    await db_session.commit()
+    await client.post(f"/api/v1/admin/stores/{a.id}/suspend", json={}, headers=headers)
+    await client.post(f"/api/v1/admin/stores/{a.id}/reactivate", headers=headers)
+
+    suspended = await _audit(client, headers, "?action=store_suspended")
+    unknown = await client.get("/api/v1/admin/audit-log?action=drop_table", headers=headers)
+
+    assert suspended["total"] == 1
+    assert [e["action"] for e in suspended["items"]] == ["store_suspended"]
+    assert unknown.status_code == 422

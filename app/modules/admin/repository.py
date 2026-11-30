@@ -407,9 +407,14 @@ class AdminRepository:
         await self.db.flush()
 
     async def list_audit(
-        self, *, store_id: UUID | None, limit: int, offset: int
+        self,
+        *,
+        store_id: UUID | None,
+        limit: int,
+        offset: int,
+        action: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
-        """Journal paginé, du plus récent au plus ancien, filtrable par boutique."""
+        """Journal paginé, du plus récent au plus ancien, filtrable par boutique et action."""
         log = AdminAuditLogEntry
         stmt = select(
             log.id,
@@ -426,6 +431,9 @@ class AdminRepository:
         if store_id is not None:
             stmt = stmt.where(log.store_id == store_id)
             count_stmt = count_stmt.where(log.store_id == store_id)
+        if action is not None:
+            stmt = stmt.where(log.action == action)
+            count_stmt = count_stmt.where(log.action == action)
         total = (await self.db.execute(count_stmt)).scalar_one()
         rows = await self.db.execute(
             stmt.order_by(log.created_at.desc(), log.id).limit(limit).offset(offset)

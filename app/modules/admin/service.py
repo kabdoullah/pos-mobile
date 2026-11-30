@@ -22,6 +22,7 @@ from app.modules.admin.schemas import (
     AdminTokenResponse,
     AdminUserItem,
     AdminUserPage,
+    AuditAction,
     AuditEntry,
     AuditPage,
     DailyPoint,
@@ -112,6 +113,7 @@ class AdminService:
             sales_today_amount=str(row["sales_today_amount"]),
             sales_7d_count=row["sales_7d_count"],
             sales_7d_amount=str(row["sales_7d_amount"]),
+            subscriptions=await SubscriptionService(self.db).admin_metrics(),
         )
 
     async def list_stores(
@@ -159,6 +161,7 @@ class AdminService:
         history, _ = await self.repo.list_audit(store_id=store_id, limit=20, offset=0)
         return AdminStoreDetail(
             **{**row, "sales_30d_amount": str(row["sales_30d_amount"])},
+            subscription=await SubscriptionService(self.db).admin_store_subscription(store_id),
             history=[AuditEntry(**h) for h in history],
         )
 
@@ -204,9 +207,18 @@ class AdminService:
         )
         return PasswordResetLinkResponse(link=link, expires_at=expires_at)
 
-    async def list_audit(self, *, store_id: UUID | None, limit: int, offset: int) -> AuditPage:
+    async def list_audit(
+        self,
+        *,
+        store_id: UUID | None,
+        limit: int,
+        offset: int,
+        action: AuditAction | None = None,
+    ) -> AuditPage:
         """Journal des actions admin."""
-        rows, total = await self.repo.list_audit(store_id=store_id, limit=limit, offset=offset)
+        rows, total = await self.repo.list_audit(
+            store_id=store_id, limit=limit, offset=offset, action=action
+        )
         return AuditPage(items=[AuditEntry(**r) for r in rows], total=total)
 
     # ------------------------------------------------ abonnements (ADR-0017)

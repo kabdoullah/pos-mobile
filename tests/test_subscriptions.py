@@ -637,3 +637,66 @@ async def test_merchant_role_cannot_change_wave_settings(db_session: AsyncSessio
 
     assert result.rowcount == 0  # type: ignore[attr-defined]
     await db_session.rollback()
+
+
+# ---------------------------------------------------------------------------
+# Backoffice : abonnement d'une boutique et indicateurs
+# ---------------------------------------------------------------------------
+
+
+async def test_admin_store_detail_shows_subscription_and_requests(
+    admin_client: _Admin, db_session: AsyncSession
+) -> None:
+    client, admin_headers = admin_client
+    _, store_id, headers = await _merchant(db_session, "sub-detail@test.com")
+    await _configure_wave(db_session)
+    url = f"{_ADMIN_URL}/stores/{store_id}"
+
+    free = (await client.get(url, headers=admin_headers)).json()["subscription"]
+    assert (free["plan"], free["status"], free["requests"]) == ("discovery", "free", [])
+
+    await _as_merchant(db_session)
+    request_id = (await _submit(client, headers, wave_reference="T_DET1")).json()["id"]
+    await client.post(f"{_ADMIN_URL}/payment-requests/{request_id}/approve", headers=admin_headers)
+
+    active = (await client.get(url, headers=admin_headers)).json()["subscription"]
+    assert (active["plan"], active["status"]) == ("starter", "active")
+    assert active["expires_at"] is not None
+    assert [(r["id"], r["status"]) for r in active["requests"]] == [(request_id, "approved")]
+
+
+async def test_admin_metrics_count_paying_stores_by_best_plan_and_revenue(
+    admin_client: _Admin, db_session: AsyncSession
+) -> None:
+    client, admin_headers = admin_client
+    now = datetime.now(UTC)
+    _, starter, _ = await _merchant(db_session, "m-starter@test.com")
+    _, business, _ = await _merchant(db_session, "m-business@test.com")
+    _, expired, _ = await _merchant(db_session, "m-expired@test.com")
+    _, _, pending_headers = await _merchant(db_session, "m-pending@test.com")
+    await _insert_period(
+        db_session, starter, "starter", now - timedelta(days=1), now + timedelta(days=20)
+    )
+    await _insert_period(
+        db_session, business, "starter", now - timedelta(days=2), now + timedelta(days=5)
+    )
+    await _insert_period(
+        db_session, business, "business", now - timedelta(days=1), now + timedelta(days=29)
+    )
+    await _insert_period(
+        db_session, expired, "starter", now - timedelta(days=40), now - timedelta(days=9)
+    )
+    await _configure_wave(db_session)
+    await _submit(client, pending_headers, wave_reference="T_MET1")
+
+    response = await client.get(f"{_ADMIN_URL}/metrics", headers=admin_headers)
+
+    assert response.status_code == 200, response.text
+    # 4 paiements validés à 2000 FCFA (reviewed_at = now() pour les périodes insérées).
+    assert response.json()["subscriptions"] == {
+        "stores_starter": 1,
+        "stores_business": 1,
+        "payments_pending": 1,
+        "payments_approved_30d": 4,
+        "revenue_30d_fcfa": 8000,
+    }

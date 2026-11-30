@@ -32,6 +32,7 @@ from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.subscriptions.schemas import (
     AdminPaymentRequestItem,
     AdminPaymentRequestPage,
+    AdminStoreSubscription,
     MySubscriptionResponse,
     PaymentInstructions,
     PaymentRequestCreate,
@@ -39,6 +40,7 @@ from app.modules.subscriptions.schemas import (
     PlanResponse,
     PlansResponse,
     SubscriptionHistoryResponse,
+    SubscriptionMetrics,
     SubscriptionPeriodResponse,
     SubscriptionSettingsUpdate,
     SubscriptionStatus,
@@ -284,6 +286,33 @@ class SubscriptionService:
         rows, total = await self.repo.admin_list_requests(status=status, limit=limit, offset=offset)
         return AdminPaymentRequestPage(
             items=[AdminPaymentRequestItem.model_validate(row) for row in rows], total=total
+        )
+
+    async def admin_store_subscription(self, store_id: UUID) -> AdminStoreSubscription:
+        """État d'abonnement d'une boutique et toutes ses demandes (session admin)."""
+        mine = await self.get_mine(store_id)
+        return AdminStoreSubscription(
+            plan=mine.plan,
+            status=mine.status,
+            expires_at=mine.expires_at,
+            paid_until=mine.paid_until,
+            requests=[_request_response(r) for r in await self.repo.list_requests(store_id)],
+        )
+
+    async def admin_metrics(self) -> SubscriptionMetrics:
+        """Boutiques payantes par formule en vigueur, file d'attente et encaissements 30 j."""
+        now = datetime.now(UTC)
+        by_store: dict[UUID, list[Subscription]] = {}
+        for period in await self.repo.all_periods_covering(now):
+            by_store.setdefault(period.store_id, []).append(period)
+        plans = [best.plan for p in by_store.values() if (best := _best(p)) is not None]
+        stats = await self.repo.payment_stats(now - timedelta(days=30))
+        return SubscriptionMetrics(
+            stores_starter=plans.count(Plan.starter),
+            stores_business=plans.count(Plan.business),
+            payments_pending=stats["pending"],
+            payments_approved_30d=stats["approved"],
+            revenue_30d_fcfa=stats["revenue"],
         )
 
     async def _lock_pending(self, request_id: UUID) -> PaymentRequest:
