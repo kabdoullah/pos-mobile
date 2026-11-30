@@ -54,10 +54,10 @@ flowchart TD
         FlutterApp <--> Native
     end
 
-    subgraph VPS[Serveur VPS Hetzner]
+    subgraph VPS[VPS Contabo]
         Caddy[Caddy<br/>reverse proxy + TLS]
         FastAPI[FastAPI + uvicorn<br/>modules auth, catalog,<br/>sales, sync, stores]
-        PG[(PostgreSQL 16<br/>multi-tenant + RLS)]
+        PG[(PostgreSQL 17<br/>multi-tenant + RLS)]
         Caddy --> FastAPI
         FastAPI --> PG
     end
@@ -320,12 +320,14 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 
 ### Infrastructure cible
 
-- **VPS** : Hetzner CPX11 (4 €/mois, 2 vCPU, 2 Go RAM, 40 Go SSD)
+- **VPS** : Contabo « Cloud VPS 4 » (8 Go RAM, 100 Go de disque)
 - **OS** : Ubuntu 24.04 LTS
-- **Orchestration** : Docker Compose (3 services : caddy, api, postgres)
-- **Backups** : pg_dump quotidien chiffré vers Backblaze B2
+- **Adresse** : `macaisse-api.duckdns.org` (DuckDNS), certificat Let's Encrypt géré par Caddy
+- **Orchestration** : Docker Compose (3 services : caddy, api, postgres 17) — `docker-compose.yml` pour la prod, `docker-compose.dev.yml` en surcouche pour le dev
+- **Base** : l'API se connecte avec le rôle `pos_app` (non superutilisateur, soumis à la RLS) ; les migrations tournent en `pos`
+- **Backups** : `pg_dump` quotidien chiffré (GPG) vers Backblaze B2
 
-Voir [ADR-0006 : choix d'hébergement Hetzner](adr/0006-hebergement-hetzner.md).
+Voir [ADR-0018 : hébergement sur VPS Contabo](adr/0018-hebergement-vps-contabo.md).
 
 ### Procédure de déploiement
 
@@ -336,8 +338,8 @@ Voir [runbook.md](runbook.md) pour les procédures détaillées.
 | Environnement | Usage | Hébergement |
 |---|---|---|
 | `local` | Développement sur la machine du dev | Docker Compose local |
-| `staging` | Tests d'intégration et bêta privée | VPS Hetzner identique à prod |
-| `production` | Commerçants payants | VPS Hetzner avec backups |
+| `staging` | Tests d'intégration et bêta privée | Même VPS Contabo que la prod au MVP |
+| `production` | Commerçants payants | VPS Contabo avec backups |
 
 Au MVP, `staging` et `production` peuvent être le même VPS pour économiser. À séparer dès qu'il y a 50+ utilisateurs.
 
@@ -356,7 +358,7 @@ Au MVP, `staging` et `production` peuvent être le même VPS pour économiser. �
 
 | Symptôme observé | Action recommandée |
 |---|---|
-| CPU VPS > 70% en moyenne | Passer sur CPX21 (8 €/mois) |
+| CPU VPS > 70% en moyenne | Passer à la gamme Cloud VPS Contabo supérieure |
 | Latence API > 500ms p95 | Profiler les requêtes lentes, ajouter des index |
 | DB > 30 Go | Mettre en place de l'archivage (ventes > 2 ans) |
 | > 500 commerçants | Séparer la DB sur un VPS dédié |
@@ -384,6 +386,6 @@ Ces sujets sont identifiés comme importants mais reportés à des phases ultér
 - [ADR-0003 : synchronisation hybride événementiel + état](adr/0003-sync-hybride.md)
 - [ADR-0004 : authentification email + PIN](adr/0004-auth-email-pin.md)
 - [ADR-0005 : stack Flutter + FastAPI](adr/0005-stack-flutter-fastapi.md)
-- [ADR-0006 : choix d'hébergement Hetzner](adr/0006-hebergement-hetzner.md)
+- [ADR-0018 : hébergement sur VPS Contabo](adr/0018-hebergement-vps-contabo.md)
 - [Modèle de données](data-model.md)
 - [Runbook opérationnel](runbook.md)

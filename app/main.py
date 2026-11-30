@@ -10,6 +10,7 @@ from fastapi.openapi.utils import get_openapi
 from pydantic import BaseModel
 
 from app.core.config import settings
+from app.core.db import check_db_role_on_startup
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging
 from app.core.middleware import StoreContextMiddleware
@@ -30,6 +31,7 @@ from app.modules.sync.router import router as sync_router
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:  # noqa: ARG001
     """Hook de cycle de vie de l'application : startup et shutdown."""
     setup_logging()
+    await check_db_role_on_startup()
     await seed_superadmin()
     await seed_platform_admin()
     yield

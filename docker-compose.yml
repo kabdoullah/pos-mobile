@@ -1,20 +1,35 @@
+# Production (VPS) : docker compose up -d
+# Développement : docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+#   (ou seulement la base : docker compose up -d postgres, puis make dev)
+# Variables lues dans .env : voir .env.example.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17.11-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: pos
-      POSTGRES_PASSWORD: pos_local
       POSTGRES_DB: pos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans .env}
+      # Lu par scripts/postgres-init/10-create-app-role.sh (rôle de l'API)
+      POS_APP_PASSWORD: ${POS_APP_PASSWORD:?POS_APP_PASSWORD manquant dans .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./scripts/postgres-init:/docker-entrypoint-initdb.d:ro
     ports:
-      - "127.0.0.1:5432:5432"  # exposé uniquement sur localhost
+      - "127.0.0.1:5432:5432"  # localhost uniquement (Docker contourne ufw)
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pos"]
+      test: ["CMD-SHELL", "pg_isready -U pos -d pos"]
       interval: 5s
       timeout: 3s
       retries: 5
+    logging: *logging
 
   api:
     build:
@@ -22,19 +37,18 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     env_file:
-      - .env
+      - ${API_ENV_FILE:-.env}
     depends_on:
       postgres:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:8000:8000"  # accessible via Caddy en prod, direct en local
-    volumes:
-      - ./app:/app/app  # hot reload en dev
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    # Pas de port publié : seul Caddy joint l'API, sur le réseau Docker.
+    logging: *logging
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11-alpine
     restart: unless-stopped
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?API_DOMAIN manquant dans .env}
     ports:
       - "80:80"
       - "443:443"
@@ -43,9 +57,9 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - api
-    profiles:
-      - production  # ne démarre pas en local par défaut
+      api:
+        condition: service_healthy
+    logging: *logging
 
 volumes:
   postgres_data:
