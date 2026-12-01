@@ -151,6 +151,7 @@ class SubscriptionService:
                     highlights=list(spec.highlights),
                 )
                 for spec in sorted(PLANS.values(), key=lambda s: s.rank)
+                if spec.on_sale
             ],
             payment=PaymentInstructions(
                 available=settings.wave_receiver_phone is not None,
@@ -211,10 +212,13 @@ class SubscriptionService:
         proof: bytes | None,
     ) -> PaymentRequestResponse:
         """Enregistre une demande ; le montant doit être le prix serveur de la formule."""
+        spec = PLANS[Plan(payload.plan)]
+        if not spec.on_sale:
+            raise ValidationError("This plan is not available.", field="plan")
         settings = await self.repo.get_settings()
         if settings.wave_receiver_phone is None:
             raise SubscriptionsUnavailableError("Subscriptions are not available yet.")
-        price = PLANS[Plan(payload.plan)].price_fcfa
+        price = spec.price_fcfa
         if payload.amount_fcfa != price:
             raise ValidationError(
                 f"Amount must be {price} FCFA for this plan.", field="amount_fcfa"

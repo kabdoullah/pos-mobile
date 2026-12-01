@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.subscriptions.plans import add_one_month
+from app.modules.subscriptions.plans import PLANS, Feature, Plan, add_one_month
 from tests.test_cash_register import _CASH_URL, _http_open, _movement_payload, _post_movement
 from tests.test_images import _png
 from tests.test_returns import _push_sale, _return_payload, _sale_payload, _setup
@@ -140,10 +140,8 @@ async def test_plans_expose_prices_and_configured_wave_number(
     assert [(p["plan"], p["price_fcfa"]) for p in body["plans"]] == [
         ("discovery", 0),
         ("starter", 2000),
-        ("business", 4000),
     ]
     assert "returns" in body["plans"][1]["features"]
-    assert "employees" in body["plans"][2]["features"]
     assert body["payment"] == {
         "available": True,
         "wave_receiver_phone": _WAVE,
@@ -160,7 +158,7 @@ async def test_starter_highlights_announce_only_existing_features(
     body = (await client.get(f"{_URL}/plans", headers=headers)).json()
     starter = body["plans"][1]
 
-    assert [p["price_fcfa"] for p in body["plans"]] == [0, 2000, 4000]
+    assert [p["price_fcfa"] for p in body["plans"]] == [0, 2000]
     assert starter["highlights"] == [
         "Tout Découverte",
         "Historique illimité",
@@ -169,6 +167,28 @@ async def test_starter_highlights_announce_only_existing_features(
         "Billetterie et écarts de caisse",
     ]
     assert {"expenses", "sales_reports"} <= set(starter["features"])
+
+
+def test_business_plan_is_kept_but_not_on_sale() -> None:
+    """Définition, prix et droits Business conservés pour les périodes déjà payées."""
+    business = PLANS[Plan.business]
+
+    assert not business.on_sale
+    assert business.price_fcfa == 4000
+    assert {Feature.employees, Feature.unlimited_history} <= business.features
+    assert PLANS[Plan.discovery].on_sale
+    assert PLANS[Plan.starter].on_sale
+
+
+async def test_business_request_is_refused(client: AsyncClient, db_session: AsyncSession) -> None:
+    _, _, headers = await _merchant(db_session, "sub-business-off@test.com")
+    await _configure_wave(db_session)
+
+    response = await _submit(client, headers, plan="business", amount=4000)
+
+    assert response.status_code == 422
+    assert response.json()["field"] == "plan"
+    assert (await _me(client, headers))["latest_request"] is None
 
 
 async def test_requires_authentication(client: AsyncClient) -> None:
@@ -220,7 +240,7 @@ async def test_amount_must_match_server_price(
     _, _, headers = await _merchant(db_session, "sub-amount@test.com")
     await _configure_wave(db_session)
 
-    response = await _submit(client, headers, plan="business", amount=2000)
+    response = await _submit(client, headers, plan="starter", amount=4000)
 
     assert response.status_code == 422
     assert response.json()["field"] == "amount_fcfa"
@@ -440,9 +460,10 @@ async def test_early_renewal_starts_after_current_period(
     assert datetime.fromisoformat(me["paid_until"]) == add_one_month(current_end)
 
 
-async def test_upgrade_to_business_is_immediate(
+async def test_pending_business_request_can_still_be_approved(
     admin_client: _Admin, db_session: AsyncSession
 ) -> None:
+    """Business n'est plus en vente, mais une demande déjà soumise reste validable."""
     client, admin_headers = admin_client
     _, store_id, headers = await _merchant(db_session, "sub-upgrade@test.com")
     await _configure_wave(db_session)
@@ -450,7 +471,16 @@ async def test_upgrade_to_business_is_immediate(
     await _insert_period(
         db_session, store_id, "starter", now - timedelta(days=5), now + timedelta(days=25)
     )
-    request_id = (await _submit(client, headers, plan="business", amount=4000)).json()["id"]
+    request_id = uuid4()
+    await db_session.execute(
+        text(
+            "INSERT INTO payment_requests (id, store_id, plan, amount_fcfa, sender_phone, "
+            "paid_on, status) VALUES (:id, :sid, 'business', 4000, :phone, current_date, "
+            "'pending')"
+        ),
+        {"id": request_id, "sid": store_id, "phone": _SENDER},
+    )
+    await db_session.commit()
 
     await client.post(f"{_ADMIN_URL}/payment-requests/{request_id}/approve", headers=admin_headers)
 

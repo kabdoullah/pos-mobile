@@ -50,6 +50,9 @@ class PlanSpec:
     rank: int
     features: frozenset[Feature]
     highlights: tuple[str, ...]
+    on_sale: bool = True
+    """Faux : absente du catalogue et refusée aux nouvelles demandes. Les périodes
+    déjà payées gardent leurs droits jusqu'à expiration."""
 
 
 FREE_HISTORY_DAYS = 30
@@ -119,6 +122,8 @@ PLANS: dict[Plan, PlanSpec] = {
             "Rapports avancés",
             "Assistance prioritaire",
         ),
+        # Retirée de la vente tant que ses fonctionnalités n'existent pas (ADR-0017).
+        on_sale=False,
     ),
 }
 
