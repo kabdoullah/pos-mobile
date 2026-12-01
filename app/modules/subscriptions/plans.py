@@ -88,14 +88,14 @@ PLANS: dict[Plan, PlanSpec] = {
         price_fcfa=2000,
         rank=1,
         features=_STARTER_FEATURES,
+        # Dépenses et rapports de ventes ne sont pas annoncés tant qu'ils
+        # n'existent pas dans l'app (ADR-0017).
         highlights=(
             "Tout Découverte",
             "Historique illimité",
             "Retours clients",
             "Entrées et sorties de caisse",
             "Billetterie et écarts de caisse",
-            "Gestion des dépenses",
-            "Rapports de ventes",
         ),
     ),
     Plan.business: PlanSpec(

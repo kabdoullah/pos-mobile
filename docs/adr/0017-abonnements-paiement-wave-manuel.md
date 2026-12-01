@@ -56,6 +56,7 @@ Rejetée : le client est modifiable. L'app filtre pour l'ergonomie, le serveur d
 - Activation non instantanée : dépend de la disponibilité de l'administrateur.
 - Pas de prorata lors d'un passage à une formule supérieure.
 - Les fonctionnalités Business (employés, rôles, rapports avancés) et Starter (dépenses, rapports) qui n'existent pas encore sont déclarées mais sans effet tant qu'elles ne sont pas développées.
+- Mise à jour du 2026-12-01 : les dépenses et les rapports de ventes restent dans les droits du Starter (`Feature.expenses`, `Feature.sales_reports`) mais ne figurent plus dans ses points forts (`highlights`) tant que les modules n'existent pas. Les points forts Business annoncent encore des fonctionnalités non développées : à traiter après un audit dédié.
 - L'heure d'opération envoyée par un client hors ligne est déclarative : un client modifié peut antidater une opération à une période payée des 7 derniers jours. Risque accepté ; au-delà, refus.
 
 ## Critères qui justifieraient de revisiter cette décision

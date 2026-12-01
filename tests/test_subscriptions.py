@@ -151,6 +151,26 @@ async def test_plans_expose_prices_and_configured_wave_number(
     }
 
 
+async def test_starter_highlights_announce_only_existing_features(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Dépenses et rapports restent dans les droits Starter sans être annoncés."""
+    _, _, headers = await _merchant(db_session, "sub-highlights@test.com")
+
+    body = (await client.get(f"{_URL}/plans", headers=headers)).json()
+    starter = body["plans"][1]
+
+    assert [p["price_fcfa"] for p in body["plans"]] == [0, 2000, 4000]
+    assert starter["highlights"] == [
+        "Tout Découverte",
+        "Historique illimité",
+        "Retours clients",
+        "Entrées et sorties de caisse",
+        "Billetterie et écarts de caisse",
+    ]
+    assert {"expenses", "sales_reports"} <= set(starter["features"])
+
+
 async def test_requires_authentication(client: AsyncClient) -> None:
     assert (await client.get(f"{_URL}/me")).status_code == 401
 
