@@ -285,6 +285,14 @@ curl -s http://127.0.0.1:8001/health
 
 Depuis un poste : `ssh -L 8001:127.0.0.1:8001 deploy@<IP_VPS>`, puis `http://localhost:8001/docs`.
 
+**Abonnements en staging** : le numéro Wave est un réglage en base (`subscription_settings`, modifiable depuis le backoffice), pas une variable d'environnement. Sans lui, toute demande répond `SUBSCRIPTIONS_UNAVAILABLE`. Pour tester les demandes, y mettre un numéro fictif :
+
+```bash
+docker exec pos-staging-postgres-1 psql -U pos -d pos -c "INSERT INTO subscription_settings (id, wave_receiver_phone, wave_receiver_name) VALUES (1, '+2250000000000', 'Staging (fictif)') ON CONFLICT (id) DO UPDATE SET wave_receiver_phone = EXCLUDED.wave_receiver_phone, wave_receiver_name = EXCLUDED.wave_receiver_name"
+```
+
+Le service `tools` ne charge pas `.env.staging` : les tests gardent les réglages par défaut (sinon `TRUSTED_PROXY_COUNT=0`, correct pour l'API de staging qui n'a pas de proxy, fait échouer les tests de limitation de débit).
+
 **Arrêter / effacer** : `$C down` (garde la base) ; `$C down -v` (efface la base et les volumes du staging, jamais ceux de la production, qui appartiennent au projet `pos-mobile`).
 
 ### Publier une version de l'app mobile

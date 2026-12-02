@@ -50,6 +50,8 @@ Dépôt cloné dans `/home/deploy/pos-mobile` (branche `main`, dépôt public, p
 - Les migrations Alembic s'appliquent au démarrage du conteneur `api` (rôle `pos`, `MIGRATION_DATABASE_URL`).
 - Logs Docker en rotation (json-file) : `docker compose logs api`.
 
+**Staging** (depuis le 2026-12-02) : clone séparé `/home/deploy/pos-mobile-staging`, projet Compose `pos-staging` (`docker-compose.staging.yml`, procédure dans le runbook, « Staging »). Conteneurs `pos-staging-api-1` (`127.0.0.1:8001`) et `pos-staging-postgres-1` (aucun port publié), volumes propres, aucun port public. `.env.staging` généré sur place (secrets distincts de la production). Base remplie par le seed, jamais par une sauvegarde de production. Réglage Wave fictif dans `subscription_settings` (`+2250000000000`).
+
 ## Configuration
 
 `/home/deploy/pos-mobile/.env` (droits `600`), construit depuis `.env.example` :
@@ -109,13 +111,19 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 - Sauvegardes : clé GPG créée (expiration retirée), bucket B2, rclone, première sauvegarde manuelle, restauration de test réussie (mêmes comptages `users` / `stores` que la base en service), cron installé.
 - App mobile : URL de l'API et hôte de l'App Link passés à `macaisse-api.duckdns.org`, version 1.7.1+15 (PR #34 de `pos-mobile-app`).
 
+### 2026-12-02 — lectures et staging
+
+- Lectures en lecture seule : rôles et droits (`pos_app` conforme ; `store_id_for_owner` exécutable par `PUBLIC`, à corriger en phase 1 de Business) et sauvegardes (cron OK les 1er et 2 décembre, copies sur B2).
+- Sauvegarde manuelle `manual/pos-2026-12-02T224406Z.dump.gpg` avant le déploiement de la PR #28 ; déploiement suspendu au profit d'un passage par le staging.
+- Staging mis en place (`chore/staging-compose`) : migrations jusqu'à `c8e1f4a2b7d9`, `check-db-roles.sh` OK, 522 tests réussis, PR #28 vérifiée (Business absent du catalogue et refusé, Starter accepté).
+
 ### À faire
 
 - [ ] Remplacer l'application key B2 (affichée en clair pendant la configuration de rclone) et supprimer l'ancienne — procédure « Remplacer la clé B2 » du runbook.
 - [ ] Autoriser l'IP du VPS dans Brevo (premier envoi refusé en 401).
 - [x] Renseigner `ANDROID_CERT_SHA256_FINGERPRINTS` (une première valeur sans guillemets a fait planter l'API au redémarrage : 502 jusqu'à correction).
 - [ ] Publier la 1.7.1 (15) sur le Play Store et l'App Store, puis `MIN_APP_BUILD=15`.
-- [ ] Vérifier la première sauvegarde du cron dans `backup.log`.
+- [x] Vérifier la première sauvegarde du cron dans `backup.log` (OK le 2026-12-01 et le 2026-12-02).
 
 ### Tests de restauration
 
