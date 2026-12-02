@@ -1749,7 +1749,7 @@ Une contrainte découle de V-D1 : `get_db` et `get_tenant_db` sont deux dépenda
 | # | Vérification | Résultat | Statut |
 |---|---|---|---|
 | V-R8 | Les parcours de réinitialisation passent-ils tous par `reset_password` ? | **Oui.** Le seul code qui écrit un mot de passe est `UserRepository.update_password` (`auth/repository.py:51-53`), et seul `AuthService.reset_password` l'appelle (`auth/service.py:262`). Le lien remis par le support (`issue_password_reset_link`, `auth/service.py:301` ; route admin `admin/router.py:150`) émet un jeton de réinitialisation, qui aboutit à la même route `POST /api/v1/auth/reset-password`. Il n'existe aucune route de changement de mot de passe. TD-4 n'a donc qu'un seul endroit où écrire `password_changed_at` | **[Vérifié]** |
-| V-R7 | Stratégie de tests sous `pos_app` | voir §20.6, V-R7 : constat fait, adaptation à concevoir en phase 1 | **[Vérifié]**, suite en phase 1 |
+| V-R7 | Stratégie de tests sous `pos_app` | voir §20.6 : mesuré le 2026-12-02, aucun test existant à adapter ; reste à compter les tests touchés par TD-4 | **[Vérifié]** |
 | — | Politique admin de lecture sur `subscriptions`, nécessaire à TD-3 | elle existe : `rls_subscriptions_platform_admin_read` (`b5d8e2f4a6c1`) ; de même sur `stores` | **[Vérifié]** |
 | E6 | Titre de l'ADR-0016 | le fichier s'intitule « Billetterie de caisse (comptage par coupure) » et contient bien la clôture à l'aveugle (l. 21). Le libellé est corrigé dans l'annexe B | **corrigé dans ce document** |
 
@@ -1812,12 +1812,25 @@ Ainsi, aucune des trois modifications d'ADR-0015 ne part d'une version périmée
 
 ### 20.6 Points techniques à examiner (dans les dépôts, en lecture seule)
 
-**V-R7 : tests sous `pos_app` (phase 1).** Constat fait ; mesure à réaliser au début de P1.
+**V-R7 : tests sous `pos_app` (phase 1).** Constat fait et mesure réalisée le 2026-12-02.
 - **Une seule session par test.** Chaque test utilise une seule session (`db_session`), annulée à la fin (`tests/conftest.py:156-196`). Les données de préparation sont écrites en superutilisateur.
 - **Le rôle bascule pour le reste du test.** `override_get_tenant_db` fait ensuite `SET LOCAL ROLE pos_app`, qui reste actif jusqu'à la fin de la transaction. `override_get_db` renvoie la même session sans changer de rôle.
 - **Conséquence du passage en `pos_app`.** Faire passer `override_get_db` en `pos_app` changera donc aussi le rôle de toute écriture de préparation faite après la première requête d'un test.
 - **Formules d'abonnement neutralisées.** La fixture automatique `_all_plan_features` neutralise `SubscriptionService.require`, sauf pour les tests marqués `real_plans` (l. 113-134). Les tests de TD-3 et de `Feature.employees` devront donc porter ce marqueur.
-- **À concevoir en phase 1.** Deux pistes : préparer les données avant tout `SET LOCAL ROLE`, ou utiliser une session distincte. Puis lancer la suite en local pour compter les tests qui échouent. Cette exécution recrée la base locale `pos_test` sans toucher la production.
+- **Mesure du 2026-12-02.** Sur une copie jetable du dépôt (`bb4b41c`), avec la base locale `pos_test` seulement (rien en production), la suite complète a été lancée quatre fois en modifiant `tests/conftest.py` :
+
+  | Essai | Modification | Résultat |
+  |---|---|---|
+  | Référence | aucune | 522 réussis |
+  | `DbSession` sous `pos_app` | `override_get_db` fait `SET LOCAL ROLE pos_app` (routes publiques, login, `POST /stores`) | **522 réussis** |
+  | Droit d'exécution réservé (phase 1) | `REVOKE EXECUTE ON FUNCTION store_id_for_owner(uuid) FROM PUBLIC`, puis `GRANT EXECUTE … TO pos_app` | **522 réussis** |
+  | Droit retiré sans GRANT | même `REVOKE`, sans le `GRANT` | 20 échecs dans 9 fichiers : `test_stores` (4), `test_store_owner_lookup_rls` (4), `test_store_suspension` (3), `test_account_deletion` (2), `test_rate_limit` (2), `test_receipts` (2), `test_admin_password_reset_link`, `test_admin_stores`, `test_images` |
+
+- **Conclusions.**
+  - V-D1 est réalisable dans le cadre de tests actuel. Lire `users` sous `pos_app` dans la session de la requête fonctionne, y compris sur les routes `DbSession`. Aucune session distincte n'est nécessaire.
+  - Faire passer `override_get_db` en `pos_app` et réserver le droit d'exécution de `store_id_for_owner` à `pos_app` ne demande d'adapter aucun test existant.
+  - Un oubli du `GRANT` dans la migration de phase 1 serait détecté par la suite (20 échecs).
+- **Reste à mesurer en phase 1.** Le contrôle de `password_changed_at` (TD-4) n'existe pas encore. Les tests qui fabriquent des jetons sans `iat` après un reset ne pourront être comptés qu'une fois ce contrôle écrit.
 
 **V-R1 : exécution de la tâche horaire (TD-3, phase 7).** Options décrites ; le choix relève de l'arbitrage A3.
 - **Contraintes vérifiées.**
@@ -1916,8 +1929,8 @@ Le contenu de chaque phase est décrit au §15. Cette sous-section propose son o
 
 **Prérequis**
 - **Avant P1** :
-  - versionner ce document (branche `docs/business-architecture`) ;
-  - V-R7 (mesure des tests sous `pos_app`) ;
+  - ~~versionner ce document~~ : fait (branche `docs/business-architecture`, PR #29) ;
+  - ~~V-R7 (mesure des tests sous `pos_app`)~~ : fait le 2026-12-02 (§20.6) ;
   - V-P1 et V-P6, avant le déploiement.
 - **Avant P3** : exécution, sur votre feu vert, des fusions validées en A1 et A2 ; arbitrage A7 ; V-R2 (comportement sur un 401 au refresh). A5 est validé : la table du journal fait partie de P3.
 
