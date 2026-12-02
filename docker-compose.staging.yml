@@ -1,0 +1,55 @@
+# Surcouche de staging, sur le VPS à côté de la production, sans aucun port public.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.staging.yml \
+#       --env-file .env.staging up -d --build
+#
+# - Projet Compose distinct (« pos-staging ») : volumes, réseau et conteneurs
+#   séparés de la production ; rien n'est partagé avec elle.
+# - Postgres sans port publié ; API sur 127.0.0.1:8001 uniquement (tunnel SSH :
+#   ssh -L 8001:127.0.0.1:8001 deploy@<IP_VPS>) ; pas de Caddy.
+# - Service « tools » (profil tools) : suite pytest et seed, code monté en
+#   lecture seule. Voir docs/runbook.md, « Staging ».
+
+name: pos-staging
+
+services:
+  postgres:
+    ports: !reset []
+
+  api:
+    env_file: !override
+      - .env.staging
+    ports:
+      - "127.0.0.1:8001:8000"
+
+  caddy:
+    profiles: ["production"]  # jamais démarré en staging
+
+  tools:
+    profiles: ["tools"]
+    image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+    working_dir: /src
+    # Pas d'env_file : les réglages de l'API de staging (ex. TRUSTED_PROXY_COUNT=0)
+    # fausseraient les tests, écrits pour les valeurs par défaut.
+    environment:
+      ENVIRONMENT: test
+      # Rôle pos (superutilisateur) : conftest.py recrée pos_test et le seed
+      # écrit sans contexte de boutique.
+      DATABASE_URL: postgresql+asyncpg://pos:${POSTGRES_PASSWORD}@postgres:5432/pos
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY manquant dans .env.staging}
+      UV_PROJECT_ENVIRONMENT: /venv
+      UV_LINK_MODE: copy
+      UV_PYTHON_DOWNLOADS: never
+      PYTHONPATH: /src
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./:/src:ro
+      - tools_venv:/venv
+      - tools_uv_cache:/root/.cache/uv
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  tools_venv:
+  tools_uv_cache:

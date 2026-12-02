@@ -15,6 +15,7 @@ L'état réel du serveur de production (comptes, chemins, réglages, journal de 
 
 1. [Setup initial du serveur](#setup-initial-du-serveur)
 2. [Déploiement d'une nouvelle version](#déploiement-dune-nouvelle-version)
+   - [Staging](#staging)
 3. [Backups et restauration](#backups-et-restauration)
 4. [Monitoring et alerting](#monitoring-et-alerting)
 5. [Procédures d'urgence](#procédures-durgence)
@@ -241,6 +242,58 @@ docker compose up -d api
 ```
 
 **Attention** : une migration qui supprime des données n'est pas réversible par `downgrade`. Dans ce cas, restaurer la sauvegarde faite à l'étape 1.
+
+### Staging
+
+Environnement de test sur le VPS, à côté de la production, **sans aucun port public** : projet Compose `pos-staging` (volumes, réseau et conteneurs séparés), Postgres sans port publié, API sur `127.0.0.1:8001`, pas de Caddy. Base remplie par le seed, jamais par une sauvegarde de production (pas de données de commerçants hors de la prod). Fichier : `docker-compose.staging.yml`, en surcouche de `docker-compose.yml`.
+
+**Mise en place (une fois)** : clone séparé `~/pos-mobile-staging`, et `.env.staging` généré sur place (jamais commité, jamais affiché) :
+
+```bash
+git clone https://github.com/kabdoullah/pos-mobile.git ~/pos-mobile-staging
+cd ~/pos-mobile-staging
+umask 077
+PG=$(openssl rand -hex 32); APP=$(openssl rand -hex 32)
+cat > .env.staging <<ENV
+ENVIRONMENT=staging
+API_DOMAIN=staging.invalid
+POSTGRES_PASSWORD=$PG
+POS_APP_PASSWORD=$APP
+DATABASE_URL=postgresql+asyncpg://pos_app:$APP@postgres:5432/pos
+MIGRATION_DATABASE_URL=postgresql+asyncpg://pos:$PG@postgres:5432/pos
+JWT_SECRET_KEY=$(openssl rand -hex 32)
+ADMIN_JWT_SECRET=$(openssl rand -hex 32)
+EMAIL_ENABLED=false
+APP_FRONTEND_URL=http://localhost:8001
+TRUSTED_PROXY_COUNT=0
+ENV
+unset PG APP
+```
+
+**Déployer une branche et tester** :
+
+```bash
+cd ~/pos-mobile-staging
+git fetch origin && git checkout <branche> && git pull
+C="docker compose -f docker-compose.yml -f docker-compose.staging.yml --env-file .env.staging"
+$C up -d --build                                   # migrations au démarrage de l'API
+$C --profile tools run --rm tools sh -c 'uv sync --frozen --no-install-project && uv run --no-sync python scripts/seed_test_data.py'
+$C --profile tools run --rm tools sh -c 'uv sync --frozen --no-install-project && uv run --no-sync pytest -q -p no:cacheprovider --no-cov'
+scripts/check-db-roles.sh -f docker-compose.yml -f docker-compose.staging.yml --env-file .env.staging
+curl -s http://127.0.0.1:8001/health
+```
+
+Depuis un poste : `ssh -L 8001:127.0.0.1:8001 deploy@<IP_VPS>`, puis `http://localhost:8001/docs`.
+
+**Abonnements en staging** : le numéro Wave est un réglage en base (`subscription_settings`, modifiable depuis le backoffice), pas une variable d'environnement. Sans lui, toute demande répond `SUBSCRIPTIONS_UNAVAILABLE`. Pour tester les demandes, y mettre un numéro fictif :
+
+```bash
+docker exec pos-staging-postgres-1 psql -U pos -d pos -c "INSERT INTO subscription_settings (id, wave_receiver_phone, wave_receiver_name) VALUES (1, '+2250000000000', 'Staging (fictif)') ON CONFLICT (id) DO UPDATE SET wave_receiver_phone = EXCLUDED.wave_receiver_phone, wave_receiver_name = EXCLUDED.wave_receiver_name"
+```
+
+Le service `tools` ne charge pas `.env.staging` : les tests gardent les réglages par défaut (sinon `TRUSTED_PROXY_COUNT=0`, correct pour l'API de staging qui n'a pas de proxy, fait échouer les tests de limitation de débit).
+
+**Arrêter / effacer** : `$C down` (garde la base) ; `$C down -v` (efface la base et les volumes du staging, jamais ceux de la production, qui appartiennent au projet `pos-mobile`).
 
 ### Publier une version de l'app mobile
 
