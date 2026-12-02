@@ -111,11 +111,14 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 - Sauvegardes : clé GPG créée (expiration retirée), bucket B2, rclone, première sauvegarde manuelle, restauration de test réussie (mêmes comptages `users` / `stores` que la base en service), cron installé.
 - App mobile : URL de l'API et hôte de l'App Link passés à `macaisse-api.duckdns.org`, version 1.7.1+15 (PR #34 de `pos-mobile-app`).
 
-### 2026-12-02 — lectures et staging
+### 2026-12-02 — lectures, staging et déploiement de la PR #28
 
 - Lectures en lecture seule : rôles et droits (`pos_app` conforme ; `store_id_for_owner` exécutable par `PUBLIC`, à corriger en phase 1 de Business) et sauvegardes (cron OK les 1er et 2 décembre, copies sur B2).
 - Sauvegarde manuelle `manual/pos-2026-12-02T224406Z.dump.gpg` avant le déploiement de la PR #28 ; déploiement suspendu au profit d'un passage par le staging.
 - Staging mis en place (`chore/staging-compose`) : migrations jusqu'à `c8e1f4a2b7d9`, `check-db-roles.sh` OK, 522 tests réussis, PR #28 vérifiée (Business absent du catalogue et refusé, Starter accepté).
+- URL publique du staging (PR #31) : sous-domaine DuckDNS `macaisse-staging` (pointé sur l'IP du VPS), relais `pos-staging-staging-edge-1` sur le réseau `pos-mobile_default`, bloc dédié dans le `Caddyfile`. Mot de passe public du compte du seed remplacé sur le staging. Variante `dev` de l'app pointée sur le staging (PR #38 de `pos-mobile-app`).
+- Caddy de production rechargé à chaud (`docker cp` du `Caddyfile` vers `/tmp`, puis `caddy reload`), sans redémarrage : le `Caddyfile` est monté comme fichier isolé, et le conteneur garde l'ancienne version après un `git pull`. Il relira `~/pos-mobile/Caddyfile` à son prochain redémarrage. Prod et staging en 200, certificat Let's Encrypt du staging obtenu.
+- Déploiement de la PR #28 (Business retiré de la vente) : sauvegarde `manual/pos-2026-12-02T234025Z.dump.gpg`, `git pull` (`d32f40f`), `docker compose build api && docker compose up -d api`. Aucune migration. API `healthy`, formules en vente : `discovery`, `starter`.
 
 ### À faire
 
