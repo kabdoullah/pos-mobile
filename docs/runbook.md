@@ -288,6 +288,22 @@ Depuis un poste : https://macaisse-staging.duckdns.org/docs, ou sans passer par 
 
 **Domaine** : sous-domaine DuckDNS `macaisse-staging`, pointé sur l'IP du VPS. Le bloc du `Caddyfile` ne prend effet qu'après un `docker compose up -d caddy` (ou `caddy reload`) dans `~/pos-mobile`. Staging arrêté : le domaine répond 502, sans effet sur la production.
 
+**Compte du seed** : son mot de passe (`TestPassword123`) est public, dans le dépôt, et le staging est joignable depuis Internet. Après chaque seed, le remplacer par une valeur aléatoire jamais affichée, puis créer son propre compte de test depuis l'app :
+
+```bash
+docker exec -i pos-staging-api-1 python - <<'PY'
+import asyncio, secrets
+from sqlalchemy import text
+from app.core.db import engine
+from app.core.security import hash_password
+async def main():
+    async with engine.begin() as c:
+        await c.execute(text("UPDATE users SET password_hash = :h WHERE phone_number = '+2250102030405'"),
+                        {"h": hash_password(secrets.token_urlsafe(32))})
+asyncio.run(main())
+PY
+```
+
 **Abonnements en staging** : le numéro Wave est un réglage en base (`subscription_settings`, modifiable depuis le backoffice), pas une variable d'environnement. Sans lui, toute demande répond `SUBSCRIPTIONS_UNAVAILABLE`. Pour tester les demandes, y mettre un numéro fictif :
 
 ```bash
