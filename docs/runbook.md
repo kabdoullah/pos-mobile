@@ -245,7 +245,7 @@ docker compose up -d api
 
 ### Staging
 
-Environnement de test sur le VPS, à côté de la production, **sans aucun port public** : projet Compose `pos-staging` (volumes, réseau et conteneurs séparés), Postgres sans port publié, API sur `127.0.0.1:8001`, pas de Caddy. Base remplie par le seed, jamais par une sauvegarde de production (pas de données de commerçants hors de la prod). Fichier : `docker-compose.staging.yml`, en surcouche de `docker-compose.yml`.
+Environnement de test sur le VPS, à côté de la production : projet Compose `pos-staging` (volumes, réseau et conteneurs séparés), Postgres sans port publié, API sur `127.0.0.1:8001`. URL publique **https://macaisse-staging.duckdns.org**, servie par le Caddy de production (bloc dédié du `Caddyfile`), qui transmet au relais `staging-edge` (`caddy/staging-edge.Caddyfile`), puis à l'API de staging. Seul ce relais rejoint le réseau de la production : l'API de staging n'y est jamais branchée, car son nom de service `api` la confondrait avec l'API de production. Base remplie par le seed, jamais par une sauvegarde de production (pas de données de commerçants hors de la prod). Fichier : `docker-compose.staging.yml`, en surcouche de `docker-compose.yml`.
 
 **Mise en place (une fois)** : clone séparé `~/pos-mobile-staging`, et `.env.staging` généré sur place (jamais commité, jamais affiché) :
 
@@ -265,7 +265,8 @@ JWT_SECRET_KEY=$(openssl rand -hex 32)
 ADMIN_JWT_SECRET=$(openssl rand -hex 32)
 EMAIL_ENABLED=false
 APP_FRONTEND_URL=http://localhost:8001
-TRUSTED_PROXY_COUNT=0
+# Caddy de production + relais staging-edge
+TRUSTED_PROXY_COUNT=2
 ENV
 unset PG APP
 ```
@@ -283,7 +284,9 @@ scripts/check-db-roles.sh -f docker-compose.yml -f docker-compose.staging.yml --
 curl -s http://127.0.0.1:8001/health
 ```
 
-Depuis un poste : `ssh -L 8001:127.0.0.1:8001 deploy@<IP_VPS>`, puis `http://localhost:8001/docs`.
+Depuis un poste : https://macaisse-staging.duckdns.org/docs, ou sans passer par Caddy : `ssh -L 8001:127.0.0.1:8001 deploy@<IP_VPS>`, puis `http://localhost:8001/docs`.
+
+**Domaine** : sous-domaine DuckDNS `macaisse-staging`, pointé sur l'IP du VPS. Le bloc du `Caddyfile` ne prend effet qu'après un `docker compose up -d caddy` (ou `caddy reload`) dans `~/pos-mobile`. Staging arrêté : le domaine répond 502, sans effet sur la production.
 
 **Abonnements en staging** : le numéro Wave est un réglage en base (`subscription_settings`, modifiable depuis le backoffice), pas une variable d'environnement. Sans lui, toute demande répond `SUBSCRIPTIONS_UNAVAILABLE`. Pour tester les demandes, y mettre un numéro fictif :
 
@@ -291,7 +294,7 @@ Depuis un poste : `ssh -L 8001:127.0.0.1:8001 deploy@<IP_VPS>`, puis `http://loc
 docker exec pos-staging-postgres-1 psql -U pos -d pos -c "INSERT INTO subscription_settings (id, wave_receiver_phone, wave_receiver_name) VALUES (1, '+2250000000000', 'Staging (fictif)') ON CONFLICT (id) DO UPDATE SET wave_receiver_phone = EXCLUDED.wave_receiver_phone, wave_receiver_name = EXCLUDED.wave_receiver_name"
 ```
 
-Le service `tools` ne charge pas `.env.staging` : les tests gardent les réglages par défaut (sinon `TRUSTED_PROXY_COUNT=0`, correct pour l'API de staging qui n'a pas de proxy, fait échouer les tests de limitation de débit).
+Le service `tools` ne charge pas `.env.staging` : les tests gardent les réglages par défaut (sinon `TRUSTED_PROXY_COUNT=2`, correct pour l'API de staging derrière deux proxys, fait échouer les tests de limitation de débit).
 
 **Arrêter / effacer** : `$C down` (garde la base) ; `$C down -v` (efface la base et les volumes du staging, jamais ceux de la production, qui appartiennent au projet `pos-mobile`).
 

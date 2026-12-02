@@ -35,3 +35,19 @@
         format json
     }
 }
+
+# Staging (docker-compose.staging.yml) : transmis au relais staging-edge, seul
+# conteneur du staging présent sur ce réseau. Staging arrêté = 502 sur ce
+# domaine, sans effet sur la production.
+macaisse-staging.duckdns.org {
+    reverse_proxy staging-edge:8080
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        X-Robots-Tag "noindex, nofollow"
+        -Server
+    }
+}
