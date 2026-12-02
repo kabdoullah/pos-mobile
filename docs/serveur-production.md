@@ -27,6 +27,7 @@ Le serveur est prévu pour accueillir d'autres projets que `pos-mobile` (voir [P
 | --- | --- |
 | Utilisateur | `deploy` (groupes `sudo` et `docker`), commun à tous les projets du serveur |
 | Connexion | SSH par clé uniquement : `ssh deploy@<IP_VPS>` |
+| Clé de déploiement du staging | ligne `github-actions-staging-deploy` de `~/.ssh/authorized_keys` : `restrict`, commande forcée `scripts/deploy-staging.sh` du clone de staging (GitHub Actions, environnement `staging`) |
 | root | connexion SSH interdite ; mot de passe root (email de livraison Contabo) utilisable seulement via la console VNC du panneau |
 | Durcissement SSH | `/etc/ssh/sshd_config.d/00-hardening.conf` : `PermitRootLogin no`, `PasswordAuthentication no` |
 | Pare-feu | `ufw` : entrant refusé sauf OpenSSH (22), 80/tcp, 443 (TCP et UDP pour HTTP/3) ; pas de pare-feu réseau Contabo |
@@ -119,6 +120,8 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 - URL publique du staging (PR #31) : sous-domaine DuckDNS `macaisse-staging` (pointé sur l'IP du VPS), relais `pos-staging-staging-edge-1` sur le réseau `pos-mobile_default`, bloc dédié dans le `Caddyfile`. Mot de passe public du compte du seed remplacé sur le staging. Variante `dev` de l'app pointée sur le staging (PR #38 de `pos-mobile-app`).
 - Caddy de production rechargé à chaud (`docker cp` du `Caddyfile` vers `/tmp`, puis `caddy reload`), sans redémarrage : le `Caddyfile` est monté comme fichier isolé, et le conteneur garde l'ancienne version après un `git pull`. Il relira `~/pos-mobile/Caddyfile` à son prochain redémarrage. Prod et staging en 200, certificat Let's Encrypt du staging obtenu.
 - Déploiement de la PR #28 (Business retiré de la vente) : sauvegarde `manual/pos-2026-12-02T234025Z.dump.gpg`, `git pull` (`d32f40f`), `docker compose build api && docker compose up -d api`. Aucune migration. API `healthy`, formules en vente : `discovery`, `starter`.
+
+- Branche `develop` créée ; le staging la suit et se déploie automatiquement à chaque push (job `deploy-staging`). Clé SSH dédiée ajoutée à `~/.ssh/authorized_keys` (sauvegarde : `authorized_keys.bak-2026-12-02`), empreinte `SHA256:VMfeA9bFfbOCq27HRxFSbOTwHIwIckisDToN22aK3zc`.
 
 ### À faire
 

@@ -283,7 +283,14 @@ ENV
 unset PG APP
 ```
 
-**Déployer une branche et tester** :
+**Déploiement automatique de `develop`** : chaque push sur `develop` (fusion d'une PR) lance la CI ; si elle passe, le job `deploy-staging` (`.github/workflows/backend-ci.yml`) se connecte en SSH avec une clé dédiée et lance `scripts/deploy-staging.sh` : remise du clone sur `origin/develop`, `up -d --build` (migrations au démarrage), attente de l'état `healthy`, `check-db-roles.sh`. Puis le job vérifie `https://macaisse-staging.duckdns.org/health`.
+
+- Clé : environnement GitHub `staging` (secrets `STAGING_SSH_KEY` et `STAGING_SSH_KNOWN_HOSTS`), réservé à la branche `develop`. Côté serveur, ligne `github-actions-staging-deploy` de `~/.ssh/authorized_keys`, avec `restrict` et `command="/home/deploy/pos-mobile-staging/scripts/deploy-staging.sh"` : la clé ne peut lancer que ce script.
+- Relancer à la main : `~/pos-mobile-staging/scripts/deploy-staging.sh` sur le serveur, ou « Re-run » du job dans GitHub Actions.
+- Révoquer la clé : supprimer la ligne `github-actions-staging-deploy` de `~/.ssh/authorized_keys`, puis le secret `STAGING_SSH_KEY`.
+- Le staging exécute ce qui est sur `develop` avec les droits Docker du compte `deploy` : seules des personnes de confiance doivent pouvoir pousser sur `develop`.
+
+**Déployer une autre branche à la main et tester** (le prochain push sur `develop` remet le staging sur `develop`) :
 
 ```bash
 cd ~/pos-mobile-staging
