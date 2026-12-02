@@ -3,6 +3,7 @@
 # =====================================================
 .env
 .env.local
+.env.staging
 *.secret
 backend/.env
 
