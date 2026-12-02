@@ -50,7 +50,7 @@ Dépôt cloné dans `/home/deploy/pos-mobile` (branche `main`, dépôt public, p
 - Les migrations Alembic s'appliquent au démarrage du conteneur `api` (rôle `pos`, `MIGRATION_DATABASE_URL`).
 - Logs Docker en rotation (json-file) : `docker compose logs api`.
 
-**Staging** (depuis le 2026-12-02) : clone séparé `/home/deploy/pos-mobile-staging`, projet Compose `pos-staging` (`docker-compose.staging.yml`, procédure dans le runbook, « Staging »). Conteneurs `pos-staging-api-1` (`127.0.0.1:8001`) et `pos-staging-postgres-1` (aucun port publié), volumes propres, aucun port public. `.env.staging` généré sur place (secrets distincts de la production). Base remplie par le seed, jamais par une sauvegarde de production. Réglage Wave fictif dans `subscription_settings` (`+2250000000000`).
+**Staging** (depuis le 2026-12-02) : clone séparé `/home/deploy/pos-mobile-staging`, projet Compose `pos-staging` (`docker-compose.staging.yml`, procédure dans le runbook, « Staging »). Conteneurs `pos-staging-api-1` (`127.0.0.1:8001`), `pos-staging-postgres-1` (aucun port publié) et `pos-staging-staging-edge-1` (relais, seul conteneur du staging sur le réseau `pos-mobile_default`). URL publique https://macaisse-staging.duckdns.org, servie par le Caddy de production (bloc dédié du `Caddyfile`). `.env.staging` généré sur place (secrets distincts de la production). Base remplie par le seed, jamais par une sauvegarde de production. Réglage Wave fictif dans `subscription_settings` (`+2250000000000`).
 
 ## Configuration
 
