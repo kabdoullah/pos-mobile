@@ -2,7 +2,7 @@
 
 - **Date** : 2026-12-02
 - **Statut** : décisions métier **validées** le 2026-12-02 (§1 bis) ; préparation de l'implémentation, avec les décisions complémentaires (RC-1, V-D1), les arbitrages en attente et les vérifications soumises à autorisation, au §20 ; décisions techniques TD-1 à TD-11 **validées** le 2026-12-02 (§19), avec leurs tests, leurs critères d'acceptation et les points qui demandent encore une vérification technique. Aucune ligne de code, migration, configuration ou ADR n'a été modifiée.
-- **Base analysée** : backend `pos-mobile` à `main` (bb4b41c, identique à la version déployée pour le code d'authentification) et app `pos-mobile-app` (dabb74a). **Attention** : `dabb74a` est la tête de la branche non fusionnée `fix/sync-caisse-ouverture-refusee`, en avance de 6 commits sur le `main` de l'app (`807895f`). Les références de l'app citées dans ce document viennent de cette branche (§20.3).
+- **Base analysée** : backend `pos-mobile` à `main` (bb4b41c). La production tourne sur `0a706e6` (lu le 2026-12-02) : la PR #28 (Business retiré de la vente) n'y est pas déployée, mais le code d'authentification est identique (§20.7) et app `pos-mobile-app` (dabb74a). **Attention** : `dabb74a` est la tête de la branche non fusionnée `fix/sync-caisse-ouverture-refusee`, en avance de 6 commits sur le `main` de l'app (`807895f`). Les références de l'app citées dans ce document viennent de cette branche (§20.3).
 - **Révision du 2026-12-02** : la première version analysait `feat/business-off-sale` (8234f94), en retard de 8 commits sur `main`. Elle concluait à tort à un défaut de connexion sous `pos_app`, alors que `main` le corrige déjà (commit `e0d5822`) et que les logs de production montrent des connexions fonctionnelles (§2.1). Les sections 1, 2.1, 5.6, 7.2, 12, 13.1, 14, 15, 17, 19 et l'annexe B ont été corrigées en conséquence.
 - **Documents d'entrée** : rapport d'audit `audit-multi-utilisateur.md` (2026-12-01), ADR 0002, 0003, 0006, 0007, 0008, 0010, 0011, 0012, 0013, 0015, 0016, 0017.
 - **Exécutions** : requêtes et un script de connexion dans des transactions annulées (`ROLLBACK`) sur la base jetable `pos_test`, sous `pos_app` ; en production, lecture seule et autorisée des logs de l'API, de quatre réglages non secrets du conteneur (environnement, nom d'utilisateur de la base, `trusted_proxy_count`, `client_ip_header`) et du commit déployé (§2.1). Rien n'a été modifié ni redémarré.
@@ -1855,16 +1855,47 @@ Ainsi, aucune des trois modifications d'ADR-0015 ne part d'une version périmée
 
 ### 20.7 Vérifications et actions qui demandent votre autorisation
 
-**Lectures en production, en lecture seule.** Aucune n'a été faite pendant cette préparation.
+**Lectures en production, en lecture seule.** V-P1 et V-P6 ont été faites le 2026-12-02, avec votre autorisation (résultats ci-dessous). Les autres n'ont pas été faites.
 
 | # | Lecture | Avant | Pourquoi |
 |---|---|---|---|
-| V-P1 | `scripts/check-db-roles.sh` : droits effectifs sur `store_id_for_owner` | déploiement de P1 | confirmer C3c et TD-7 en production |
+| ~~V-P1~~ | droits effectifs sur `store_id_for_owner` | déploiement de P1 | **fait** le 2026-12-02, voir ci-dessous |
 | V-P2 | valeur de `JWT_REFRESH_TOKEN_EXPIRE_DAYS` | P3 | connaître la date d'expiration naturelle du dernier ancien jeton (non bloquant pour TD-4) |
 | V-P3 | nombre d'abonnements Business actifs | P7 | mesurer l'effet de la première réconciliation |
 | V-P4 | nombre de boutiques | P2 | estimer la durée du backfill des propriétaires |
 | V-P5 | cron disponible sur le serveur et droits du compte `deploy` | P7 | dépend de A3 |
-| V-P6 | état des sauvegardes (dernière sauvegarde locale, envoi vers B2) | toute migration | règle « pas de migration sans sauvegarde récente » |
+| ~~V-P6~~ | état des sauvegardes (dernière sauvegarde locale, envoi vers B2) | toute migration | **fait** le 2026-12-02, voir ci-dessous |
+
+**Résultats du 2026-12-02 (lecture seule).** Connexion SSH en `deploy`. Les requêtes SQL sont celles de lecture de `check-db-roles.sh`, exécutées dans une transaction en lecture seule (`default_transaction_read_only = on`). Le script lui-même n'a pas été lancé, car il insère des lignes temporaires (annulées ensuite).
+
+- **V-P1 : rôles et fonctions.**
+
+  | Point | En production |
+  |---|---|
+  | `pos_app` | ni superutilisateur, ni `BYPASSRLS` ✔ |
+  | Tables appartenant à `pos_app` | 0 ✔ |
+  | Tables RLS où `pos_app` n'a pas tous les droits | aucune ✔ |
+  | Migration appliquée | `c8e1f4a2b7d9`, comme sur `main` ✔ |
+  | Fonctions `SECURITY DEFINER` | une seule : `store_id_for_owner(uuid)` |
+  | `store_id_for_owner` : propriétaire | `pos`, superutilisateur |
+  | `store_id_for_owner` : `search_path` | fixé à `public, pg_temp` ✔ |
+  | `store_id_for_owner` : droit d'exécution | aucune ACL : **exécutable par tous les rôles** (droit par défaut accordé à `PUBLIC`) |
+
+  C3c est confirmé en production. La migration de la phase 1 doit retirer ce droit (`REVOKE EXECUTE … FROM PUBLIC`) puis le redonner à `pos_app` seul (`GRANT EXECUTE … TO pos_app`). La mesure V-R7 montre que la suite de tests accepte ce changement et détecte l'oubli du `GRANT` (§20.6).
+
+- **V-P6 : sauvegardes.**
+
+  | Point | État |
+  |---|---|
+  | Cron | `/etc/cron.d/pos-backup`, tous les jours à 02:00 UTC, utilisateur `deploy` ✔ |
+  | Dernière sauvegarde automatique | 2026-12-02 à 02:00 UTC ✔ |
+  | Journal | « sauvegarde OK » les 1er et 2 décembre, aucune erreur ✔ |
+  | Copies locales | `daily/` (1er et 2 décembre), `manual/` (30 novembre) |
+  | Copies sur B2 | les mêmes fichiers, de même taille ✔ |
+
+  Les sauvegardes automatiques fonctionnent. Le point « Vérifier la première sauvegarde du cron dans `backup.log` » de `docs/serveur-production.md` peut être coché (non modifié ici). La règle ne change pas : `backup-now.sh` juste avant chaque migration.
+
+- **Écart de version constaté.** La production tourne sur `0a706e6`, et `main` est à `bb4b41c`. La PR #28 (Business retiré de la vente, `subscriptions/plans.py` et `service.py`) **n'est pas déployée** : la formule Business est probablement encore proposée à la vente en production. Le code d'authentification est identique : l'analyse de ce document reste valable. Mais V-P3 (abonnements Business actifs) prend de l'importance tant que #28 n'est pas déployée. Déployer #28 est une action qui demande votre autorisation.
 
 **Actions.** Aucune n'a été faite :
 - fusion de la branche de l'app (A1) et de la PR #26 (A2) ;
@@ -1931,7 +1962,7 @@ Le contenu de chaque phase est décrit au §15. Cette sous-section propose son o
 - **Avant P1** :
   - ~~versionner ce document~~ : fait (branche `docs/business-architecture`, PR #29) ;
   - ~~V-R7 (mesure des tests sous `pos_app`)~~ : fait le 2026-12-02 (§20.6) ;
-  - V-P1 et V-P6, avant le déploiement.
+  - ~~V-P1 et V-P6~~ : faits le 2026-12-02 (§20.7). Avant chaque migration, `backup-now.sh` reste obligatoire.
 - **Avant P3** : exécution, sur votre feu vert, des fusions validées en A1 et A2 ; arbitrage A7 ; V-R2 (comportement sur un 401 au refresh). A5 est validé : la table du journal fait partie de P3.
 
 **Branches proposées**
