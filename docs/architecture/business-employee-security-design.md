@@ -2,7 +2,7 @@
 
 - **Date** : 2026-12-02
 - **Statut** : décisions métier **validées** le 2026-12-02 (§1 bis) ; préparation de l'implémentation, avec les décisions complémentaires (RC-1, V-D1), les arbitrages en attente et les vérifications soumises à autorisation, au §20 ; décisions techniques TD-1 à TD-11 **validées** le 2026-12-02 (§19), avec leurs tests, leurs critères d'acceptation et les points qui demandent encore une vérification technique. Aucune ligne de code, migration, configuration ou ADR n'a été modifiée.
-- **Base analysée** : backend `pos-mobile` à `main` (bb4b41c). La production tourne sur `0a706e6` (lu le 2026-12-02) : la PR #28 (Business retiré de la vente) n'y est pas déployée, mais le code d'authentification est identique (§20.7) et app `pos-mobile-app` (dabb74a). **Attention** : `dabb74a` est la tête de la branche non fusionnée `fix/sync-caisse-ouverture-refusee`, en avance de 6 commits sur le `main` de l'app (`807895f`). Les références de l'app citées dans ce document viennent de cette branche (§20.3).
+- **Base analysée** : backend `pos-mobile` à `main` (bb4b41c). La production tournait sur `0a706e6` lors des lectures du 2026-12-02 (code d'authentification identique, §20.7) ; la PR #28 y a été déployée le même jour (`d32f40f`) et app `pos-mobile-app` (dabb74a). `dabb74a` est la tête de la branche `fix/sync-caisse-ouverture-refusee`, alors en avance de 6 commits sur le `main` de l'app (`807895f`), fusionnée depuis (PR #37 de l'app, A1). Les références de l'app citées dans ce document viennent de cette branche (§20.3).
 - **Révision du 2026-12-02** : la première version analysait `feat/business-off-sale` (8234f94), en retard de 8 commits sur `main`. Elle concluait à tort à un défaut de connexion sous `pos_app`, alors que `main` le corrige déjà (commit `e0d5822`) et que les logs de production montrent des connexions fonctionnelles (§2.1). Les sections 1, 2.1, 5.6, 7.2, 12, 13.1, 14, 15, 17, 19 et l'annexe B ont été corrigées en conséquence.
 - **Documents d'entrée** : rapport d'audit `audit-multi-utilisateur.md` (2026-12-01), ADR 0002, 0003, 0006, 0007, 0008, 0010, 0011, 0012, 0013, 0015, 0016, 0017.
 - **Exécutions** : requêtes et un script de connexion dans des transactions annulées (`ROLLBACK`) sur la base jetable `pos_test`, sous `pos_app` ; en production, lecture seule et autorisée des logs de l'API, de quatre réglages non secrets du conteneur (environnement, nom d'utilisateur de la base, `trusted_proxy_count`, `client_ip_header`) et du commit déployé (§2.1). Rien n'a été modifié ni redémarré.
@@ -1722,7 +1722,7 @@ Cette section suit la préparation du plan d'implémentation. Chaque point y est
 
 État des dépôts au moment de cette section :
 - backend `pos-mobile` à `main` = `bb4b41c` ; ce document n'est pas encore versionné ;
-- app `pos-mobile-app` sur `fix/sync-caisse-ouverture-refusee` = `dabb74a`, branche non fusionnée (§20.3) ; le `main` de l'app est à `807895f`.
+- app `pos-mobile-app` sur `fix/sync-caisse-ouverture-refusee` = `dabb74a`, branche alors non fusionnée (§20.3) ; le `main` de l'app était à `807895f`. Branche fusionnée depuis (PR #37 de l'app, A1).
 
 ### 20.1 Décisions validées en plus des DM et des TD
 
@@ -1730,8 +1730,8 @@ Cette section suit la préparation du plan d'implémentation. Chaque point y est
 |---|---|---|
 | RC-1 | La création d'employés est **bloquée** tant que le propriétaire n'a pas migré son PIN de 4 à 6 chiffres (TD-10) | **validée** |
 | V-D1 | Contrôle de révocation des sessions (TD-4), détaillé ci-dessous | **validée** |
-| A1 | La branche Flutter `fix/sync-caisse-ouverture-refusee` est **fusionnée par PR dans `main` de l'app, avant la phase 3**, sans cherry-pick (§20.3) | **validée** |
-| A2 | La PR #26 (ADR-0015) est **fusionnée en même temps que la branche Flutter**, avant la phase 3 ; P3 puis P6 amendent ADR-0015 à partir de cette version (§20.4) | **validée** |
+| A1 | La branche Flutter `fix/sync-caisse-ouverture-refusee` est **fusionnée par PR dans `main` de l'app, avant la phase 3**, sans cherry-pick (§20.3) | **validée, exécutée** (PR #37 de l'app) |
+| A2 | La PR #26 (ADR-0015) est **fusionnée en même temps que la branche Flutter**, avant la phase 3 ; P3 puis P6 amendent ADR-0015 à partir de cette version (§20.4) | **validée, exécutée** (`0e17e93`) |
 | A4 | Le premier PIN serveur du propriétaire s'initialise par une **route dédiée, utilisable une seule fois** (appareil enrôlé, authentification renforcée par mot de passe, seulement si `pin_hash IS NULL`, écriture atomique), décrite au §20.9 | **validée** |
 | A5 | La table `store_activity_log` est **créée dès la phase 3**, et non en phase 9 : les événements serveur des phases 3 à 8 y sont écrits dès leur introduction | **validée** |
 
@@ -1753,7 +1753,7 @@ Une contrainte découle de V-D1 : `get_db` et `get_tenant_db` sont deux dépenda
 | — | Politique admin de lecture sur `subscriptions`, nécessaire à TD-3 | elle existe : `rls_subscriptions_platform_admin_read` (`b5d8e2f4a6c1`) ; de même sur `stores` | **[Vérifié]** |
 | E6 | Titre de l'ADR-0016 | le fichier s'intitule « Billetterie de caisse (comptage par coupure) » et contient bien la clôture à l'aveugle (l. 21). Le libellé est corrigé dans l'annexe B | **corrigé dans ce document** |
 
-### 20.3 E1 : branche Flutter `fix/sync-caisse-ouverture-refusee`, non fusionnée
+### 20.3 E1 : branche Flutter `fix/sync-caisse-ouverture-refusee` (fusionnée le 2026-12-02)
 
 **Contenu : 6 commits, datés du 2026-11-30 au 2026-12-01**
 
@@ -1769,7 +1769,7 @@ Une contrainte découle de V-D1 : `get_db` et `get_tenant_db` sont deux dépenda
 **Constats**
 - Les cinq premiers commits sont aussi sur `chore/release-1.7.1` ; `dabb74a` vient s'y ajouter.
 - Une fusion à blanc avec `main` (`git merge-tree`, qui n'écrit rien) **ne montre aucun conflit**.
-- Aucune PR n'est ouverte pour cette branche. L'ADR qui documente `dabb74a` est la PR #26 du backend (§20.4).
+- La branche a été fusionnée dans le `main` de l'app par la PR #37 (A1, exécuté le 2026-12-02). L'ADR qui documente `dabb74a` est la PR #26 du backend (§20.4), fusionnée le même jour.
 - **Non vérifié** : la version 1.7.1+15 a-t-elle été publiée sur les stores ? La réponse fixe la plus ancienne version de l'app en circulation, utile pour P3 et P6.
 
 **Stratégie validée (A1, 2026-12-02)**
@@ -1777,7 +1777,7 @@ Une contrainte découle de V-D1 : `get_db` et `get_tenant_db` sont deux dépenda
 - Pas de cherry-pick : les commits forment un ensemble cohérent, testé et sans conflit, et `dabb74a` s'appuie sur la correction du rejeu réseau.
 - Ne pas laisser la branche de côté : P3 modifie `refresh_interceptor.dart` et `error_mapper.dart`, P6 modifie `push_service.dart`. Développer ces phases sur un `main` privé de ces corrections créerait des conflits et réintroduirait des blocages déjà corrigés.
 
-La stratégie est validée ; la fusion elle-même reste une action à lancer sur votre feu vert (§20.7).
+**Exécuté** : la branche a été fusionnée dans le `main` de l'app (PR #37) le 2026-12-02.
 
 ### 20.4 E7 : PR #26 et ADR-0015
 
@@ -1794,7 +1794,7 @@ La stratégie est validée ; la fusion elle-même reste une action à lancer sur
 3. P3 amende ADR-0015 à partir de la version fusionnée.
 4. P6 amende ADR-0015 pour les auteurs et l'ordre de rejeu, passation comprise.
 
-Ainsi, aucune des trois modifications d'ADR-0015 ne part d'une version périmée. L'ordre est validé ; la fusion de la PR reste une action à lancer sur votre feu vert (§20.7).
+Ainsi, aucune des trois modifications d'ADR-0015 ne part d'une version périmée. **Exécuté** : la PR #26 a été fusionnée le 2026-12-02 (`0e17e93`), après la branche de l'app. P3 puis P6 amenderont ADR-0015 à partir de cette version.
 
 ### 20.5 Interaction trouvée : ordre d'envoi des opérations de caisse et passation hors ligne (TD-5)
 
@@ -1895,11 +1895,10 @@ Ainsi, aucune des trois modifications d'ADR-0015 ne part d'une version périmée
 
   Les sauvegardes automatiques fonctionnent. Le point « Vérifier la première sauvegarde du cron dans `backup.log` » de `docs/serveur-production.md` peut être coché (non modifié ici). La règle ne change pas : `backup-now.sh` juste avant chaque migration.
 
-- **Écart de version constaté.** La production tourne sur `0a706e6`, et `main` est à `bb4b41c`. La PR #28 (Business retiré de la vente, `subscriptions/plans.py` et `service.py`) **n'est pas déployée** : la formule Business est probablement encore proposée à la vente en production. Le code d'authentification est identique : l'analyse de ce document reste valable. Mais V-P3 (abonnements Business actifs) prend de l'importance tant que #28 n'est pas déployée. Déployer #28 est une action qui demande votre autorisation.
+- **Écart de version constaté, puis corrigé.** Lors des lectures, la production tournait sur `0a706e6`, sans la PR #28 (Business retiré de la vente) ; le code d'authentification était identique, donc l'analyse de ce document reste valable. La PR #28 a été validée sur le staging (`docs/runbook.md`, « Staging »), puis déployée le 2026-12-02 (sauvegarde `manual/pos-2026-12-02T234025Z.dump.gpg`, `d32f40f`, aucune migration). En production, seules `discovery` et `starter` sont en vente. V-P3 reste utile : des abonnements Business ont pu être souscrits avant ce déploiement.
 
-**Actions.** Aucune n'a été faite :
-- fusion de la branche de l'app (A1) et de la PR #26 (A2) ;
-- création de la branche `docs/business-architecture` et de chaque branche de phase, PR et fusion ;
+**Actions.** Déjà faites le 2026-12-02 : fusion de la branche de l'app (A1, PR #37 de l'app) et de la PR #26 (A2) ; branche `docs/business-architecture` (PR #29). Restent à faire, chacune sur votre feu vert :
+- chaque branche de phase, PR et fusion ;
 - chaque déploiement et chaque migration en production, après `backup-now.sh` ;
 - ajout de `PIN_PEPPER` (P4) et de `LEGACY_REFRESH_UNTIL` (P3) au `.env` de production ;
 - installation de la tâche horaire (P7) ;
@@ -1963,7 +1962,8 @@ Le contenu de chaque phase est décrit au §15. Cette sous-section propose son o
   - ~~versionner ce document~~ : fait (branche `docs/business-architecture`, PR #29) ;
   - ~~V-R7 (mesure des tests sous `pos_app`)~~ : fait le 2026-12-02 (§20.6) ;
   - ~~V-P1 et V-P6~~ : faits le 2026-12-02 (§20.7). Avant chaque migration, `backup-now.sh` reste obligatoire.
-- **Avant P3** : exécution, sur votre feu vert, des fusions validées en A1 et A2 ; arbitrage A7 ; V-R2 (comportement sur un 401 au refresh). A5 est validé : la table du journal fait partie de P3.
+- **Avant P3** : arbitrage A7 ; V-R2 (comportement sur un 401 au refresh). A1 et A2 sont exécutés (fusions du 2026-12-02). A5 est validé : la table du journal fait partie de P3.
+- **Chaque phase** passe par le staging (https://macaisse-staging.duckdns.org, `docs/runbook.md`, « Staging ») avant la production.
 
 **Branches proposées**
 - Une branche par phase et par dépôt, avec le même nom dans les deux dépôts : `feat/business-p1-auth-hardening`, `feat/business-p2-store-members`, `feat/business-p3-devices`, `feat/business-p4-pin`, `feat/business-p5-permissions`, `feat/business-p6-attribution`, `feat/business-p7-members-api`, `feat/business-p8-shared-device-ui`, `feat/business-p9-activity-log`, `feat/business-p10-validation`.
