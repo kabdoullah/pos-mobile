@@ -16,5 +16,4 @@ htmlcov
 **/*.pyc
 .DS_Store
 docs
-store-assets
 tests
