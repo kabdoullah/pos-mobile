@@ -10,6 +10,8 @@ repos:
       - id: trailing-whitespace
       - id: end-of-file-fixer
       - id: check-yaml
+        # Syntaxe seulement : accepte les balises Compose (!reset, !override)
+        args: ['--unsafe']
       - id: check-added-large-files
         args: ['--maxkb=500']
       - id: check-merge-conflict

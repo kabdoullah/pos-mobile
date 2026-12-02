@@ -5,8 +5,12 @@
 #
 # - Projet Compose distinct (« pos-staging ») : volumes, réseau et conteneurs
 #   séparés de la production ; rien n'est partagé avec elle.
-# - Postgres sans port publié ; API sur 127.0.0.1:8001 uniquement (tunnel SSH :
-#   ssh -L 8001:127.0.0.1:8001 deploy@<IP_VPS>) ; pas de Caddy.
+# - Postgres sans port publié ; API sur 127.0.0.1:8001 (tunnel SSH :
+#   ssh -L 8001:127.0.0.1:8001 deploy@<IP_VPS>) ; pas de Caddy propre.
+# - URL publique https://macaisse-staging.duckdns.org : servie par le Caddy de
+#   production (bloc dédié du Caddyfile), qui transmet au relais staging-edge.
+#   Seul ce relais rejoint le réseau de la production ; l'API de staging jamais
+#   (son nom de service « api » la confondrait avec l'API de production).
 # - Service « tools » (profil tools) : suite pytest et seed, code monté en
 #   lecture seule. Voir docs/runbook.md, « Staging ».
 
@@ -24,6 +28,23 @@ services:
 
   caddy:
     profiles: ["production"]  # jamais démarré en staging
+
+  staging-edge:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    volumes:
+      - ./caddy/staging-edge.Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      default:
+      production:
+    depends_on:
+      api:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
   tools:
     profiles: ["tools"]
@@ -49,6 +70,12 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+networks:
+  production:
+    # Réseau du projet de production (docker-compose.yml, projet pos-mobile).
+    external: true
+    name: pos-mobile_default
 
 volumes:
   tools_venv:

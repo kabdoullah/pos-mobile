@@ -1,0 +1,20 @@
+# Relais du staging (service staging-edge de docker-compose.staging.yml).
+#
+# Le Caddy de production sert macaisse-staging.duckdns.org et transmet ici
+# (staging-edge:8080, sur le réseau de la production). Ce relais transmet à
+# l'API de staging par son nom de conteneur : l'API de staging ne rejoint
+# jamais le réseau de la production, où son nom de service « api » la
+# confondrait avec l'API de production.
+{
+	admin off
+	auto_https off
+	servers {
+		# Garde l'IP du client posée par le Caddy de production dans
+		# X-Forwarded-For (TRUSTED_PROXY_COUNT=2 dans .env.staging).
+		trusted_proxies static private_ranges
+	}
+}
+
+:8080 {
+	reverse_proxy pos-staging-api-1:8000
+}
