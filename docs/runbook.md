@@ -215,7 +215,19 @@ docker compose logs --tail 50 api
 curl https://macaisse-api.duckdns.org/health
 ```
 
-Si le `docker-compose.yml` ou le `Caddyfile` ont changé : `docker compose up -d` (tous les services).
+Si le `docker-compose.yml` a changé : `docker compose up -d` (tous les services).
+
+Si le `Caddyfile` a changé, `docker compose up -d` ne suffit pas : le fichier est monté seul, et après un `git pull` le conteneur garde l'ancienne version (Compose ne voit aucun changement de configuration). Deux possibilités :
+
+```bash
+# Sans coupure : charger le nouveau fichier dans Caddy en cours d'exécution
+docker cp Caddyfile pos-mobile-caddy-1:/tmp/Caddyfile
+docker compose exec caddy caddy validate --config /tmp/Caddyfile --adapter caddyfile
+docker compose exec caddy caddy reload --config /tmp/Caddyfile --adapter caddyfile
+
+# Ou avec quelques secondes de coupure : redémarrer Caddy, qui relit ~/pos-mobile/Caddyfile
+docker compose restart caddy
+```
 
 ### Vérification
 
