@@ -134,6 +134,7 @@ Only raise exceptions from `core/exceptions.py`: `NotFoundError`, `ConflictError
 ## Production
 
 - API: `https://macaisse-api.duckdns.org`, VPS Contabo (ADR-0018). Actual server state, accounts, paths and setup log: `docs/serveur-production.md`. Procedures: `docs/runbook.md`.
+- **Branch flow:** work branches start from `develop` and merge into it by PR; a push to `develop` (CI green) deploys the staging automatically (https://macaisse-staging.duckdns.org, job `deploy-staging`, `scripts/deploy-staging.sh`). A PR `develop` → `main`, once validated on the staging, prepares the production deployment. Urgent production fixes start from `main` and are brought back to `develop`.
 - **A push to `main` does not deploy.** Deployment is manual over SSH as user `deploy` (repo in `~/pos-mobile` on the server): `scripts/backup-now.sh` → `git pull origin main` → `docker compose build api && docker compose up -d api`. Migrations run at API container start.
 - Back up before any production migration (`scripts/backup-now.sh`, `.claude/rules/migrations-safety.md`).
 - The API must connect as `pos_app`. In staging/production it refuses to start with a role that bypasses RLS (`UnsafeDbRoleError`, `app/core/db.py`). `scripts/check-db-roles.sh` checks roles and tenant isolation on the server.
