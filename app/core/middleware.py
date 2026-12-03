@@ -23,6 +23,9 @@ class StoreContextMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):  # type: ignore[no-untyped-def]
         request.state.user_id = None
         request.state.store_id = None
+        # Date d'émission du jeton, comparée à users.password_changed_at par
+        # get_current_user_id (None pour un jeton antérieur à la phase 1).
+        request.state.token_iat = None
 
         auth_header = request.headers.get("authorization")
         if auth_header and auth_header.lower().startswith("bearer "):
@@ -33,6 +36,7 @@ class StoreContextMiddleware(BaseHTTPMiddleware):
                 store_id = payload.get("store_id")
                 if user_id:
                     request.state.user_id = UUID(user_id)
+                    request.state.token_iat = payload.get("iat")
                 if store_id:
                     request.state.store_id = UUID(store_id)
 

@@ -71,6 +71,16 @@ async def _migrate_test_db() -> None:
         async with admin_engine.connect() as conn:
             await conn.execute(text("DROP DATABASE IF EXISTS pos_test WITH (FORCE)"))
             await conn.execute(text("CREATE DATABASE pos_test WITH OWNER pos"))
+            # pos est superutilisateur et ignore la RLS : les tests jouent sous
+            # pos_app (rôle de l'API). Créé AVANT les migrations, qui lui
+            # accordent des droits (ex. EXECUTE sur store_id_for_owner) : sur
+            # un cluster neuf (CI), il n'existerait pas encore.
+            await conn.execute(
+                text(
+                    "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pos_app') "
+                    "THEN CREATE ROLE pos_app NOLOGIN; END IF; END $$"
+                )
+            )
     finally:
         await admin_engine.dispose()
 
@@ -83,17 +93,10 @@ async def _migrate_test_db() -> None:
         check=True,
     )
 
-    # pos is a superuser → bypasses RLS entirely. Create pos_app (non-superuser) so
-    # tests can SET LOCAL ROLE pos_app to actually enforce RLS policies.
+    # Droits de pos_app sur la base de test (comme scripts/postgres-init sur le VPS).
     test_engine = create_async_engine(_TEST_DB_URL, isolation_level="AUTOCOMMIT")
     try:
         async with test_engine.connect() as conn:
-            await conn.execute(
-                text(
-                    "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pos_app') "
-                    "THEN CREATE ROLE pos_app NOLOGIN; END IF; END $$"
-                )
-            )
             await conn.execute(text("GRANT CONNECT ON DATABASE pos_test TO pos_app"))
             await conn.execute(text("GRANT USAGE ON SCHEMA public TO pos_app"))
             await conn.execute(
@@ -179,11 +182,13 @@ async def client(
 ) -> AsyncGenerator[AsyncClient, None]:
     """Client HTTP async pour tester les endpoints FastAPI.
 
-    Override get_tenant_db pour activer RLS (SET LOCAL ROLE pos_app) :
-    le user pos est superuser et bypass RLS, pos_app ne l'est pas.
+    Toutes les requêtes jouent sous pos_app (SET LOCAL ROLE), comme l'API en
+    production : le user pos est superuser et bypass RLS, pos_app ne l'est pas.
+    Le rôle reste actif jusqu'à la fin de la transaction du test.
     """
 
     async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
+        await db_session.execute(text("SET LOCAL ROLE pos_app"))
         yield db_session
 
     async def override_get_tenant_db(request: Request) -> AsyncSession:
