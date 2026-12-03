@@ -25,6 +25,7 @@ from app.core.security import (
     create_refresh_token,
     decode_token,
     hash_password,
+    session_revoked,
     verify_password,
 )
 from app.modules.auth import schemas
@@ -213,6 +214,10 @@ class AuthService:
         user = await self.repo.get_by_id(user_id)
         if user is None or not user.is_active:
             raise UnauthorizedError("User not found or disabled.")
+        # Refresh antérieur au dernier changement de mot de passe, ou ancien
+        # refresh sans iat après un changement : session révoquée (TD-4).
+        if session_revoked(payload.get("iat"), user.password_changed_at):
+            raise UnauthorizedError("Session expired.")
 
         store_id = await self._active_store_id(user.id)
 

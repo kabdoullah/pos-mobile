@@ -7,6 +7,7 @@ Avant le correctif, la boutique restait invisible : token sans store_id.
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.email import EmailService
@@ -98,3 +99,34 @@ async def test_la_recherche_ne_rend_visible_que_sa_boutique(db_session: AsyncSes
     assert store_a is not None
     visible = list((await db_session.scalars(text("SELECT id FROM stores"))).all())
     assert visible == [store_a.id]
+
+
+# --- TD-7 : la fonction SECURITY DEFINER n'est exécutable que par pos_app ---------
+
+
+@pytest.mark.asyncio
+async def test_seul_pos_app_peut_executer_store_id_for_owner(db_session: AsyncSession) -> None:
+    public_can, app_can, config = (
+        await db_session.execute(
+            text(
+                "SELECT has_function_privilege('public', 'store_id_for_owner(uuid)', 'EXECUTE'), "
+                "has_function_privilege('pos_app', 'store_id_for_owner(uuid)', 'EXECUTE'), "
+                "(SELECT proconfig FROM pg_proc WHERE oid = 'store_id_for_owner(uuid)'"
+                "::regprocedure)"
+            )
+        )
+    ).one()
+
+    assert public_can is False
+    assert app_can is True
+    assert "search_path=public, pg_temp" in config
+
+
+@pytest.mark.asyncio
+async def test_un_role_sans_droit_recoit_permission_denied(db_session: AsyncSession) -> None:
+    # Rôle créé dans la transaction du test : annulé avec elle.
+    await db_session.execute(text("CREATE ROLE pos_test_intrus NOLOGIN"))
+    await db_session.execute(text("SET LOCAL ROLE pos_test_intrus"))
+
+    with pytest.raises(DBAPIError, match="permission denied"):
+        await db_session.execute(text("SELECT store_id_for_owner(gen_random_uuid())"))

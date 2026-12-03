@@ -63,9 +63,13 @@ Rejetée : pas de shell sur Render gratuit.
 
 - Un seul niveau d'administrateur, aucun rôle fin.
 
-## Point ouvert : rôle DB réellement utilisé en dev/prod
+## Point résolu : rôle DB réellement utilisé en dev/prod
 
-Le login lit `stores` par `owner_id` sans contexte boutique, sous `FORCE ROW LEVEL SECURITY`. Cela ne fonctionne que si l'API se connecte avec un superutilisateur ou un rôle `BYPASSRLS`. Les tests utilisent le rôle non-superutilisateur `pos_app` ; si dev/prod utilisent un superutilisateur, **le RLS n'y est peut-être pas appliqué**. À vérifier (hors périmètre de cette tâche), puis à corriger si besoin (rôle applicatif sans `BYPASSRLS`, et lecture par une politique ou fonction dédiée au login).
+Le point ouvert ici (l'API se connectait-elle avec un rôle qui ignore la RLS ?) est fermé :
+
+- l'API se connecte en `pos_app` (non superutilisateur, sans `BYPASSRLS`) sur le VPS (ADR-0018) et refuse de démarrer sinon en staging/production (`UnsafeDbRoleError`, `app/core/db.py`) ;
+- la lecture de la boutique par `owner_id`, au login et à la création, passe par la fonction `store_id_for_owner` (`SECURITY DEFINER`, commit `e0d5822`), réservée à `pos_app` depuis la migration `c119812f7d7b` (voir ADR-0002) ;
+- les tests jouent sous `pos_app` et `scripts/check-db-roles.sh` vérifie rôle, droits et isolation sur le serveur.
 
 ## Critères qui justifieraient de revisiter cette décision
 

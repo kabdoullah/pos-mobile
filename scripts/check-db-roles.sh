@@ -37,6 +37,13 @@ missing=$(psql_admin -c "
       AND NOT has_table_privilege('pos_app', c.oid, 'SELECT,INSERT,UPDATE,DELETE')")
 [[ -z "$missing" ]] || fail "droits manquants pour pos_app sur : $missing"
 
+# store_id_for_owner est SECURITY DEFINER : exécutable par pos_app seul (TD-7).
+lookup=$(psql_admin -c "
+    SELECT has_function_privilege('public', 'store_id_for_owner(uuid)', 'EXECUTE')
+        || ',' || has_function_privilege('pos_app', 'store_id_for_owner(uuid)', 'EXECUTE')")
+[[ "$lookup" == "false,true" ]] \
+    || fail "store_id_for_owner : EXECUTE PUBLIC,pos_app = $lookup (attendu false,true)"
+
 visible=$(psql_admin <<'SQL'
 BEGIN;
 INSERT INTO users (id, password_hash, phone_number)

@@ -24,10 +24,11 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 def create_access_token(user_id: UUID, store_id: UUID | None = None) -> str:
     """Génère un JWT access token (durée courte, ~1h)."""
-    expire = datetime.now(UTC) + timedelta(minutes=settings.jwt_access_token_expire_minutes)
+    now = datetime.now(UTC)
     payload: dict[str, Any] = {
         "sub": str(user_id),
-        "exp": expire,
+        "iat": now.timestamp(),
+        "exp": now + timedelta(minutes=settings.jwt_access_token_expire_minutes),
         "type": "access",
     }
     if store_id is not None:
@@ -41,10 +42,11 @@ def create_access_token(user_id: UUID, store_id: UUID | None = None) -> str:
 
 def create_refresh_token(user_id: UUID) -> str:
     """Génère un JWT refresh token (durée longue, ~30j)."""
-    expire = datetime.now(UTC) + timedelta(days=settings.jwt_refresh_token_expire_days)
-    payload = {
+    now = datetime.now(UTC)
+    payload: dict[str, Any] = {
         "sub": str(user_id),
-        "exp": expire,
+        "iat": now.timestamp(),
+        "exp": now + timedelta(days=settings.jwt_refresh_token_expire_days),
         "type": "refresh",
     }
     return jwt.encode(
@@ -52,6 +54,22 @@ def create_refresh_token(user_id: UUID) -> str:
         settings.jwt_secret_key.get_secret_value(),
         algorithm=settings.jwt_algorithm,
     )
+
+
+def session_revoked(iat: object, password_changed_at: datetime | None) -> bool:
+    """Vrai si un jeton commerçant est antérieur au dernier changement de mot de passe.
+
+    `iat` est en secondes, avec fraction (les jetons émis depuis la phase 1 de
+    Business). Un jeton sans `iat` vient d'une version antérieure : il reste
+    accepté tant que le mot de passe n'a jamais été changé (transition), et il
+    est refusé dès qu'il l'a été, quelle que soit sa date réelle. En cas
+    d'égalité, la session est révoquée.
+    """
+    if password_changed_at is None:
+        return False
+    if not isinstance(iat, int | float) or isinstance(iat, bool):
+        return True
+    return iat <= password_changed_at.timestamp()
 
 
 def decode_token(token: str) -> dict[str, Any] | None:
