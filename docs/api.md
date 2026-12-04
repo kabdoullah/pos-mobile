@@ -122,6 +122,8 @@ POST   /api/v1/auth/login                Obtenir un JWT
 POST   /api/v1/auth/refresh              Renouveler un JWT (refresh historique, jusqu'à LEGACY_REFRESH_UNTIL)
 POST   /api/v1/auth/device/refresh       Renouveler le jeton d'un appareil enregistré (secret rotatif)
 POST   /api/v1/auth/step-up              Mot de passe → jeton X-Step-Up-Token (5 min)
+POST   /api/v1/auth/operator             PIN d'un membre → jeton d'opérateur (appareil enregistré)
+POST   /api/v1/auth/activate             Code d'activation + PIN choisi → jeton d'opérateur
 POST   /api/v1/auth/forgot-password      Demander un email de reset
 POST   /api/v1/auth/reset-password       Confirmer le reset avec token
 POST   /api/v1/auth/verify-email         Confirmer l'email avec token
@@ -135,6 +137,15 @@ POST   /api/v1/devices/enroll            Enregistrer l'appareil avec l'ancien re
 GET    /api/v1/devices                   Appareils de la boutique (propriétaire)
 POST   /api/v1/devices/{id}/revoke       Révoquer un appareil (propriétaire + X-Step-Up-Token)
 POST   /api/v1/devices/me/unenroll       Retirer l'appareil appelant (409 si caisse ouverte)
+```
+
+### PIN des membres (ADR-0020)
+
+```
+GET    /api/v1/members/me                     Mon profil de membre (pin_set, credential_version)
+POST   /api/v1/members/me/pin/initialize      Premier PIN du propriétaire (X-Step-Up-Token, une fois)
+PUT    /api/v1/members/me/pin                 Changer mon PIN (PIN actuel, ou X-Step-Up-Token pour le propriétaire)
+POST   /api/v1/members/{id}/pin/reset         Code d'activation pour un employé (propriétaire + X-Step-Up-Token)
 ```
 
 Contrat détaillé côté app : `docs/mobile/business-handoff.md`.
@@ -430,6 +441,8 @@ Implémenté dans `app/core/rate_limit.py` (fenêtre glissante, en mémoire) et 
 | `POST /auth/register` | — | 10 / h |
 | `POST /auth/reset-password` | — | 10 / h |
 | `POST /auth/step-up` | 5 échecs / 15 min par compte (un succès remet à zéro) | — |
+| `POST /auth/operator` | 30 / 15 min par appareil ; barème par membre en base (ADR-0020) | 60 / min |
+| `POST /auth/activate` | 10 / 15 min par appareil ; code effacé après 5 échecs | — |
 
 Sur le login, seuls les échecs comptent et un succès remet les compteurs à zéro : une IP apporte au plus 5 échecs au compteur du numéro, donc bloquer un compte demande au moins 10 IP distinctes. Les limites strictes portent sur le compte visé : les opérateurs mobiles partagent souvent une IP entre de nombreux abonnés (CGNAT). Pas de limite sur les endpoints authentifiés. Le login admin a son propre verrouillage en base (5 échecs → 15 min).
 

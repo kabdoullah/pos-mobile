@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     # Fin de l'ancien refresh JWT (DM-14) : 60 jours après la publication de
     # l'app qui enregistre les appareils. Vide = pas de fin (transition en cours).
     legacy_refresh_until: datetime | None = None
+    # PIN des membres (ADR-0020) : poivre du HMAC appliqué avant Argon2id, hors
+    # de la base et de ses sauvegardes. Obligatoire en staging et production ;
+    # le changer invalide tous les PIN.
+    pin_pepper: SecretStr = SecretStr("")
+    operator_session_max_hours: int = 12
+    activation_code_ttl_hours: int = 24
 
     # Email (API HTTP Brevo — port 443, marche derrière hébergeurs bloquant SMTP)
     email_enabled: bool = True
@@ -105,6 +111,21 @@ class Settings(BaseSettings):
                 raise ValueError("ADMIN_JWT_SECRET doit faire au moins 32 caractères")
             if secret == self.jwt_secret_key.get_secret_value():
                 raise ValueError("ADMIN_JWT_SECRET doit différer de JWT_SECRET_KEY")
+        return self
+
+    @model_validator(mode="after")
+    def _check_pin_pepper(self) -> "Settings":
+        """Impose un poivre de PIN robuste et distinct en staging/production (TD-2)."""
+        if self.environment not in ("staging", "production"):
+            return self
+        pepper = self.pin_pepper.get_secret_value()
+        if len(pepper) < _MIN_ADMIN_SECRET_LENGTH:
+            raise ValueError("PIN_PEPPER doit faire au moins 32 caractères")
+        if pepper in (
+            self.jwt_secret_key.get_secret_value(),
+            self.admin_jwt_secret_key.get_secret_value(),
+        ):
+            raise ValueError("PIN_PEPPER doit différer des secrets JWT")
         return self
 
     @property

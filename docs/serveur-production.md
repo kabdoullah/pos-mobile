@@ -60,6 +60,7 @@ Dépôt cloné dans `/home/deploy/pos-mobile` (branche `main`, dépôt public, p
 | Groupe | Origine des valeurs |
 | --- | --- |
 | `POSTGRES_PASSWORD`, `POS_APP_PASSWORD`, `JWT_SECRET_KEY`, `ADMIN_JWT_SECRET` | générés sur le serveur (`openssl rand -hex`) à la mise en service ; ils n'existent que dans ce fichier |
+| `PIN_PEPPER` (ADR-0020) | **pas encore en production** : à générer sur le serveur avant le déploiement de la formule Business (runbook, « Poivre des PIN ») ; présent sur le staging depuis le 2026-12-04 |
 | `DATABASE_URL` (`pos_app`), `MIGRATION_DATABASE_URL` (`pos`) | construits à partir des deux mots de passe ci-dessus |
 | `API_DOMAIN`, `APP_FRONTEND_URL` | `macaisse-api.duckdns.org` |
 | Brevo, `ADMIN_*`, `CORS_ORIGINS`, `ANDROID_*`, `SUPPORT_*`, `MIN_APP_BUILD` | repris de l'ancien hébergement Render |
@@ -123,8 +124,13 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 
 - Branche `develop` créée ; le staging la suit et se déploie automatiquement à chaque push (job `deploy-staging`). Clé SSH dédiée ajoutée à `~/.ssh/authorized_keys` (sauvegarde : `authorized_keys.bak-2026-12-02`), empreinte `SHA256:VMfeA9bFfbOCq27HRxFSbOTwHIwIckisDToN22aK3zc`.
 
+### 2026-12-04 — staging : poivre des PIN (Business, phase 4)
+
+- `PIN_PEPPER` ajouté à `/home/deploy/pos-mobile-staging/.env.staging` (généré sur le serveur par `openssl rand -hex 32`, jamais affiché ; droits 600). Sauvegarde préalable : `.env.staging.bak-2026-12-04`. Pris en compte au prochain déploiement du staging. Production inchangée.
+
 ### À faire
 
+- [ ] Avant le déploiement de la formule Business en production : générer `PIN_PEPPER` dans `.env` et le sauvegarder hors du serveur et de B2 (runbook, « Poivre des PIN »).
 - [ ] Remplacer l'application key B2 (affichée en clair pendant la configuration de rclone) et supprimer l'ancienne — procédure « Remplacer la clé B2 » du runbook.
 - [ ] Autoriser l'IP du VPS dans Brevo (premier envoi refusé en 401).
 - [x] Renseigner `ANDROID_CERT_SHA256_FINGERPRINTS` (une première valeur sans guillemets a fait planter l'API au redémarrage : 502 jusqu'à correction).

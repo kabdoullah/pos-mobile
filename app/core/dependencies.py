@@ -8,8 +8,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db, set_store_context
-from app.core.exceptions import DeviceRevokedError, StepUpRequiredError, UnauthorizedError
-from app.core.security import decode_token, session_revoked
+from app.core.exceptions import (
+    DeviceRevokedError,
+    OperatorSessionExpiredError,
+    StepUpRequiredError,
+    UnauthorizedError,
+    ValidationError,
+)
+from app.core.security import decode_token, operator_session_expired, session_revoked
 
 
 async def get_current_user_id(
@@ -42,6 +48,10 @@ async def get_current_user_id(
     device_id: UUID | None = getattr(request.state, "device_id", None)
     if device_id is not None:
         await _assert_device_active(request, db, device_id)
+    # Jeton de session d'opérateur : refusé au-delà de 12 h depuis le PIN (TD-8).
+    operator_at = getattr(request.state, "operator_session_at", None)
+    if operator_at is not None and operator_session_expired(operator_at):
+        raise OperatorSessionExpiredError
     return user_id
 
 
@@ -91,20 +101,36 @@ def get_current_device_id(request: Request) -> UUID | None:
     return device_id
 
 
+def get_current_member_id(
+    request: Request,
+    _user_id: Annotated[UUID, Depends(get_current_user_id)],
+) -> UUID:
+    """Membre du jeton (claim `mid`) : appareil enregistré requis (ADR-0019)."""
+    member_id: UUID | None = getattr(request.state, "member_id", None)
+    if member_id is None or getattr(request.state, "device_id", None) is None:
+        raise ValidationError("This request does not come from an enrolled device.")
+    return member_id
+
+
+def step_up_valid(request: Request, user_id: UUID, token: str | None) -> bool:
+    """Vrai si `token` est un jeton d'authentification renforcée valide pour cette requête.
+
+    Il doit appartenir au même compte et au même appareil que le jeton d'accès.
+    """
+    payload = decode_token(token) if token else None
+    if payload is None or payload.get("type") != "step_up" or payload.get("sub") != str(user_id):
+        return False
+    device_id = getattr(request.state, "device_id", None)
+    return payload.get("dev") == (str(device_id) if device_id is not None else None)
+
+
 async def require_step_up(
     request: Request,
     user_id: Annotated[UUID, Depends(get_current_user_id)],
     x_step_up_token: Annotated[str | None, Header()] = None,
 ) -> None:
-    """Exige un jeton d'authentification renforcée valide (POST /auth/step-up).
-
-    Il doit appartenir au même compte et au même appareil que le jeton d'accès.
-    """
-    payload = decode_token(x_step_up_token) if x_step_up_token else None
-    if payload is None or payload.get("type") != "step_up" or payload.get("sub") != str(user_id):
-        raise StepUpRequiredError
-    device_id = getattr(request.state, "device_id", None)
-    if payload.get("dev") != (str(device_id) if device_id is not None else None):
+    """Exige un jeton d'authentification renforcée valide (POST /auth/step-up)."""
+    if not step_up_valid(request, user_id, x_step_up_token):
         raise StepUpRequiredError
 
 
@@ -112,4 +138,5 @@ async def require_step_up(
 CurrentUserId = Annotated[UUID, Depends(get_current_user_id)]
 CurrentStoreId = Annotated[UUID, Depends(get_current_store_id)]
 CurrentDeviceId = Annotated[UUID | None, Depends(get_current_device_id)]
+CurrentMemberId = Annotated[UUID, Depends(get_current_member_id)]
 StepUp = Annotated[None, Depends(require_step_up)]

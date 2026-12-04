@@ -8,6 +8,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, fie
 
 from app.core.validators import validate_mobile_number
 from app.modules.devices.schemas import DeviceInfo
+from app.modules.members.schemas import OperatorTokenResponse
 
 # Stocké en minuscules (contrainte chk_users_email_lowercase) : EmailStr ne met
 # en minuscules que le domaine, et les claviers mobiles capitalisent la 1re lettre.
@@ -64,6 +65,14 @@ class TokenResponse(BaseModel):
     # stockage sécurisé et à présenter à POST /auth/device/refresh.
     device_id: UUID | None = None
     device_refresh: str | None = None
+    # Membre de l'appareil : son propriétaire (ADR-0019).
+    member_id: UUID | None = None
+    # Renouvellement d'une session d'opérateur (`operator_token` envoyé à
+    # /auth/device/refresh, ADR-0020) : nouveau jeton d'opérateur, ou motif de
+    # fin (`invalid`, `expired`, `member_disabled`, `credential_changed`) :
+    # l'app redemande alors le PIN.
+    operator: OperatorTokenResponse | None = None
+    operator_session_end_reason: str | None = None
 
 
 class StepUpRequest(BaseModel):

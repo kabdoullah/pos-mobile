@@ -28,6 +28,9 @@ class StoreContextMiddleware(BaseHTTPMiddleware):
         request.state.token_iat = None
         # Appareil enregistré (claim `dev`, ADR-0019) : contrôlé par get_current_user_id.
         request.state.device_id = None
+        # Membre (claim `mid`) et session d'opérateur (claim `osat`, ADR-0020).
+        request.state.member_id = None
+        request.state.operator_session_at = None
 
         auth_header = request.headers.get("authorization")
         if auth_header and auth_header.lower().startswith("bearer "):
@@ -42,6 +45,11 @@ class StoreContextMiddleware(BaseHTTPMiddleware):
                     device_id = payload.get("dev")
                     if device_id:
                         request.state.device_id = UUID(device_id)
+                    member_id = payload.get("mid")
+                    if member_id:
+                        request.state.member_id = UUID(member_id)
+                    if "osid" in payload:
+                        request.state.operator_session_at = payload.get("osat")
                 if store_id:
                     request.state.store_id = UUID(store_id)
 

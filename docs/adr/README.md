@@ -35,6 +35,7 @@ Pourquoi écrire des ADRs :
 | [0017](0017-abonnements-paiement-wave-manuel.md) | Abonnements avec paiement Wave manuel | Accepté | 2026-11-26 |
 | [0018](0018-hebergement-vps-contabo.md) | Hébergement sur VPS Contabo, PostgreSQL local, DuckDNS | Accepté | 2026-11-27 |
 | [0019](0019-membres-appareils-operateurs.md) | Membres, appareils et opérateurs (Ma Caisse Business) | Accepté | 2026-12-04 |
+| [0020](0020-pin-des-membres.md) | PIN des membres et sessions d'opérateur (Ma Caisse Business) | Accepté | 2026-12-04 |
 
 ## Comment écrire un nouvel ADR
 

@@ -437,6 +437,24 @@ rclone lsd b2:                       # doit lister macaisse-backups
 scripts/backup-now.sh                # vérifie l'envoi avec la nouvelle clé
 ```
 
+### Poivre des PIN
+
+`PIN_PEPPER` (ADR-0020) entre dans le hash de chaque PIN de membre. Il n'est ni en base ni dans les sauvegardes B2, exprès : une sauvegarde volée ne suffit pas à retrouver les PIN. Mais **le perdre invalide tous les PIN**. L'API refuse de démarrer sans lui en staging et production.
+
+Mise en place (une fois par environnement, sans afficher la valeur) :
+
+```bash
+cd ~/pos-mobile
+cp .env .env.bak-$(date +%F) && chmod 600 .env.bak-*
+grep -q '^PIN_PEPPER=.\+' .env || { sed -i '/^PIN_PEPPER=/d' .env; echo "PIN_PEPPER=$(openssl rand -hex 32)" >> .env; }
+grep -c '^PIN_PEPPER=.\+' .env      # 1
+docker compose up -d api
+```
+
+Sauvegarde : copier `.env` **hors du serveur et hors de B2** (gestionnaire de mots de passe du propriétaire du projet), par un canal chiffré, sans le coller dans un message ni un ticket.
+
+Rotation (fuite du `.env`) : changer `PIN_PEPPER` rend tous les PIN invalides. Avant de le changer : prévenir les commerçants ; ensuite, chaque propriétaire redéfinit son PIN (`PUT /members/me/pin` avec son mot de passe) et émet un code d'activation pour chaque employé (`POST /members/{id}/pin/reset`).
+
 ### Procédure de backup manuel
 
 À faire avant toute opération risquée (migration, restauration, intervention en base) :
