@@ -208,6 +208,63 @@ async def test_transition_ancien_refresh_vers_appareil(
 
 
 @pytest.mark.asyncio
+async def test_ancien_refresh_inutilisable_apres_enregistrement(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Un refresh historique volé ne réenregistre pas un appareil révoqué."""
+    user, _ = await _owner(db_session)
+    legacy = create_refresh_token(user.id)
+    enrolled = await client.post(
+        "/api/v1/devices/enroll", json={"refresh_token": legacy, "device": _device()}
+    )
+    assert enrolled.status_code == 200
+    await db_session.execute(text("RESET ROLE"))
+    await db_session.execute(
+        text("UPDATE store_devices SET revoked_at = now(), revoke_reason = 'owner_revoked'")
+    )
+
+    again = await client.post(
+        "/api/v1/devices/enroll", json={"refresh_token": legacy, "device": _device()}
+    )
+    refreshed = await client.post("/api/v1/auth/refresh", json={"refresh_token": legacy})
+
+    assert again.status_code == 401
+    assert refreshed.status_code == 401
+    # Le login avec mot de passe reste possible.
+    assert (await _login(client, user, _device())).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_login_avec_appareil_coupe_les_anciens_refresh(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    user, _ = await _owner(db_session)
+    legacy = (await _login(client, user, None)).json()["refresh_token"]
+
+    await _login(client, user, _device())
+
+    r = await client.post("/api/v1/auth/refresh", json={"refresh_token": legacy})
+    assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_step_up_limite_les_echecs(client: AsyncClient, db_session: AsyncSession) -> None:
+    user, _ = await _owner(db_session)
+    access = (await _login(client, user, _device())).json()["access_token"]
+
+    codes = [
+        (
+            await client.post(
+                "/api/v1/auth/step-up", json={"password": "faux"}, headers=_bearer(access)
+            )
+        ).status_code
+        for _ in range(6)
+    ]
+
+    assert codes == [403] * 5 + [429]
+
+
+@pytest.mark.asyncio
 async def test_transition_refusee_si_refresh_invalide(client: AsyncClient) -> None:
     r = await client.post(
         "/api/v1/devices/enroll", json={"refresh_token": "nimporte", "device": _device()}

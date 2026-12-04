@@ -39,7 +39,7 @@ _RESET_PER_IP = 10  # par heure
 _VERIFY_PER_IP = 10  # par heure
 _RESEND_VERIFICATION_PER_USER = 3  # par heure
 _UPDATE_EMAIL_PER_USER = 5  # par heure (chaque appel envoie un email)
-_STEP_UP_PER_USER = 5  # par minute
+_STEP_UP_FAILS_PER_USER = 5  # par 15 minutes, un succès remet à zéro
 
 
 def get_auth_service(
@@ -157,8 +157,12 @@ async def step_up(
 
     403 si le mot de passe est faux. Lié au compte et à l'appareil du jeton.
     """
-    await rate_limiter.hit(f"step_up:user:{user_id}", _STEP_UP_PER_USER, _MINUTE)
-    return await service.step_up(user_id, device_id, payload.password)
+    # Comme le login : chaque essai compte, un succès remet le compteur à zéro.
+    key = f"step_up:user:{user_id}"
+    await rate_limiter.hit(key, _STEP_UP_FAILS_PER_USER, _LOGIN_WINDOW)
+    response = await service.step_up(user_id, device_id, payload.password)
+    await rate_limiter.clear(key)
+    return response
 
 
 @router.post(

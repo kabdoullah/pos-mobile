@@ -48,6 +48,14 @@ class UserRepository:
         await self.db.refresh(user)
         return user
 
+    async def cut_off_legacy_refresh(self, user_id: UUID) -> None:
+        """Refuse désormais les refresh JWT historiques déjà émis pour ce compte."""
+        await self.db.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(legacy_refresh_cutoff_at=datetime.now(UTC))
+        )
+
     async def update_password(self, user: User, new_password_hash: str) -> User:
         """Met à jour le mot de passe et révoque toutes les sessions antérieures (TD-4).
 
