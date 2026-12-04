@@ -26,6 +26,8 @@ class StoreContextMiddleware(BaseHTTPMiddleware):
         # Date d'émission du jeton, comparée à users.password_changed_at par
         # get_current_user_id (None pour un jeton antérieur à la phase 1).
         request.state.token_iat = None
+        # Appareil enregistré (claim `dev`, ADR-0019) : contrôlé par get_current_user_id.
+        request.state.device_id = None
 
         auth_header = request.headers.get("authorization")
         if auth_header and auth_header.lower().startswith("bearer "):
@@ -37,6 +39,9 @@ class StoreContextMiddleware(BaseHTTPMiddleware):
                 if user_id:
                     request.state.user_id = UUID(user_id)
                     request.state.token_iat = payload.get("iat")
+                    device_id = payload.get("dev")
+                    if device_id:
+                        request.state.device_id = UUID(device_id)
                 if store_id:
                     request.state.store_id = UUID(store_id)
 

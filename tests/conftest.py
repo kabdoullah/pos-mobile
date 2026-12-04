@@ -46,6 +46,8 @@ _ALL_TABLES = (
     "categories",
     "email_verification_tokens",
     "password_reset_tokens",
+    "store_activity_log",
+    "store_devices",
     "store_members",
     "stores",
     "users",

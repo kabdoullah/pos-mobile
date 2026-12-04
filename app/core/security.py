@@ -22,17 +22,41 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return password_hash.verify(plain_password, hashed_password)
 
 
-def create_access_token(user_id: UUID, store_id: UUID | None = None) -> str:
-    """Génère un JWT access token (durée courte, ~1h)."""
+def access_token_lifetime(device_id: UUID | None) -> int:
+    """Durée de vie d'un jeton d'accès, en secondes (15 min pour un appareil enregistré)."""
+    minutes = (
+        settings.device_access_token_expire_minutes
+        if device_id is not None
+        else settings.jwt_access_token_expire_minutes
+    )
+    return minutes * 60
+
+
+def create_access_token(
+    user_id: UUID,
+    store_id: UUID | None = None,
+    device_id: UUID | None = None,
+    member_id: UUID | None = None,
+) -> str:
+    """Génère un JWT access token.
+
+    Avec `device_id` (appareil enregistré, ADR-0019) : claims `dev`, `mid` et
+    `ver=2`, durée courte. Sans : format historique (~1 h).
+    """
     now = datetime.now(UTC)
     payload: dict[str, Any] = {
         "sub": str(user_id),
         "iat": now.timestamp(),
-        "exp": now + timedelta(minutes=settings.jwt_access_token_expire_minutes),
+        "exp": now + timedelta(seconds=access_token_lifetime(device_id)),
         "type": "access",
     }
     if store_id is not None:
         payload["store_id"] = str(store_id)
+    if device_id is not None:
+        payload["dev"] = str(device_id)
+        payload["ver"] = 2
+        if member_id is not None:
+            payload["mid"] = str(member_id)
     return jwt.encode(
         payload,
         settings.jwt_secret_key.get_secret_value(),
@@ -48,6 +72,23 @@ def create_refresh_token(user_id: UUID) -> str:
         "iat": now.timestamp(),
         "exp": now + timedelta(days=settings.jwt_refresh_token_expire_days),
         "type": "refresh",
+    }
+    return jwt.encode(
+        payload,
+        settings.jwt_secret_key.get_secret_value(),
+        algorithm=settings.jwt_algorithm,
+    )
+
+
+def create_step_up_token(user_id: UUID, device_id: UUID | None) -> str:
+    """Jeton d'authentification renforcée (5 min), lié au compte et à l'appareil."""
+    now = datetime.now(UTC)
+    payload: dict[str, Any] = {
+        "sub": str(user_id),
+        "iat": now.timestamp(),
+        "exp": now + timedelta(minutes=settings.step_up_token_expire_minutes),
+        "type": "step_up",
+        "dev": str(device_id) if device_id is not None else None,
     }
     return jwt.encode(
         payload,

@@ -56,6 +56,13 @@ class MemberService:
             store_id=store_id, member_id=member.id, role=schemas.MemberRole.OWNER
         )
 
+    async def account_of(self, member_id: UUID) -> UUID | None:
+        """Compte (users.id) d'un membre actif, ou None. Contexte boutique requis."""
+        member = await self.repo.get_by_id(member_id)
+        if member is None or not member.is_active:
+            return None
+        return member.user_id
+
     async def sync_owner_display_name(self, user_id: UUID, user_display_name: str | None) -> None:
         """Reporte le nom affiché du compte sur son membre propriétaire.
 

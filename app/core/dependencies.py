@@ -3,13 +3,13 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, Request
+from fastapi import Depends, Header, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db import get_db
-from app.core.exceptions import UnauthorizedError
-from app.core.security import session_revoked
+from app.core.db import get_db, set_store_context
+from app.core.exceptions import DeviceRevokedError, StepUpRequiredError, UnauthorizedError
+from app.core.security import decode_token, session_revoked
 
 
 async def get_current_user_id(
@@ -38,7 +38,31 @@ async def get_current_user_id(
     ).one_or_none()
     if row is None or session_revoked(getattr(request.state, "token_iat", None), row[0]):
         raise UnauthorizedError("Session expired")
+
+    device_id: UUID | None = getattr(request.state, "device_id", None)
+    if device_id is not None:
+        await _assert_device_active(request, db, device_id)
     return user_id
+
+
+async def _assert_device_active(request: Request, db: AsyncSession, device_id: UUID) -> None:
+    """Refuse un jeton d'appareil dont l'enregistrement est révoqué (ADR-0019).
+
+    store_devices est sous RLS : on pose le contexte de la boutique du jeton
+    (signé), comme get_tenant_db le fera pour la route.
+    """
+    store_id: UUID | None = getattr(request.state, "store_id", None)
+    if store_id is None:
+        raise DeviceRevokedError
+    await set_store_context(db, store_id)
+    revoked = (
+        await db.execute(
+            text("SELECT revoked_at IS NOT NULL FROM store_devices WHERE id = :did"),
+            {"did": device_id},
+        )
+    ).scalar_one_or_none()
+    if revoked is None or revoked:
+        raise DeviceRevokedError
 
 
 async def get_current_store_id(
@@ -58,6 +82,34 @@ async def get_current_store_id(
     return store_id
 
 
+def get_current_device_id(request: Request) -> UUID | None:
+    """Enregistrement d'appareil du jeton (claim `dev`), ou None (jeton historique).
+
+    À combiner avec CurrentUserId, qui vérifie que l'appareil n'est pas révoqué.
+    """
+    device_id: UUID | None = getattr(request.state, "device_id", None)
+    return device_id
+
+
+async def require_step_up(
+    request: Request,
+    user_id: Annotated[UUID, Depends(get_current_user_id)],
+    x_step_up_token: Annotated[str | None, Header()] = None,
+) -> None:
+    """Exige un jeton d'authentification renforcée valide (POST /auth/step-up).
+
+    Il doit appartenir au même compte et au même appareil que le jeton d'accès.
+    """
+    payload = decode_token(x_step_up_token) if x_step_up_token else None
+    if payload is None or payload.get("type") != "step_up" or payload.get("sub") != str(user_id):
+        raise StepUpRequiredError
+    device_id = getattr(request.state, "device_id", None)
+    if payload.get("dev") != (str(device_id) if device_id is not None else None):
+        raise StepUpRequiredError
+
+
 # Type aliases pour les routes
 CurrentUserId = Annotated[UUID, Depends(get_current_user_id)]
 CurrentStoreId = Annotated[UUID, Depends(get_current_store_id)]
+CurrentDeviceId = Annotated[UUID | None, Depends(get_current_device_id)]
+StepUp = Annotated[None, Depends(require_step_up)]

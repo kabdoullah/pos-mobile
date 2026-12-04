@@ -104,6 +104,9 @@ class CashSession(Base):
     )
     # Appareil (tiroir) qui porte la session.
     device_id: Mapped[UUID] = mapped_column(SQLUUID(as_uuid=True), nullable=False)
+    # Enregistrement d'appareil qui a ouvert la session (ADR-0019) ; NULL pour
+    # une ancienne app. FK composite (store_id, store_device_id) en migration.
+    store_device_id: Mapped[UUID | None] = mapped_column(SQLUUID(as_uuid=True), nullable=True)
     status: Mapped[str] = mapped_column(String(10), nullable=False)
     opening_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     opening_note: Mapped[str | None] = mapped_column(String(500), nullable=True)

@@ -22,6 +22,15 @@ Un employé n'a pas toujours de téléphone ni d'email, alors que `users.phone_n
 6. **RLS = isolation entre boutiques**, plus une lecture admin plateforme. Les rôles sont contrôlés par le backend (matrice fixe dans le code), pas par la RLS.
 7. Phases suivantes (même document) : appareils enrôlés avec secret de rafraîchissement rotatif (phase 3), PIN à 6 chiffres par membre vérifié par le serveur en ligne et localement hors ligne (phase 4), permissions par rôle (phase 5), attribution des opérations hors ligne par séquence d'appareil et points de contrôle serveur (phase 6).
 
+### Appareils enregistrés (phase 3)
+
+8. **`store_devices`** : un enregistrement par installation d'app et par boutique (id attribué par le serveur, `installation_id` fourni par l'app, unique parmi les actifs). Seul le propriétaire enregistre un appareil : au login (objet `device`), ou une fois avec l'ancien refresh JWT (`POST /devices/enroll`, transition).
+9. **Secret de rafraîchissement opaque et rotatif** (TD-11) `<store_id>.<device_id>.<aléa>`, stocké haché (SHA-256, courant et précédent). Chaque `POST /auth/device/refresh` le remplace. L'ancien secret reste accepté 2 min (réponse perdue) ; présenté plus tard, il révoque l'appareil (`refresh_reuse`). Un secret inconnu est refusé sans révoquer. 60 jours sans renouvellement : révocation `inactive`.
+10. **Jeton d'accès d'appareil de 15 min** (`dev`, `mid`, `ver=2`) ; en phase 3, `sub` reste le compte du propriétaire (les jetons d'opérateur arrivent en phase 4). La dépendance commune `get_current_user_id` refuse tout jeton dont l'appareil est révoqué (`401 DEVICE_REVOKED`) : une lecture par clé primaire par requête.
+11. **Révocation** : par le propriétaire (authentification renforcée `X-Step-Up-Token`, mot de passe, 5 min, lié au compte et à l'appareil), par l'app elle-même (`/devices/me/unenroll`, refusé si une caisse y est ouverte), par la réinitialisation du mot de passe (tous les appareils), par le remplacement de l'installation.
+12. **`store_activity_log`** : journal immuable (trigger, sauf `purge_store`), alimenté dès cette phase par les événements d'appareils.
+13. **Transition** : le refresh JWT historique reste accepté jusqu'à `LEGACY_REFRESH_UNTIL` (non défini = sans fin). Une fois la nouvelle app adoptée, le fixer à une date : `/auth/refresh` et `/devices/enroll` répondent alors `401 LEGACY_REFRESH_EXPIRED`.
+
 ## Alternatives considérées
 
 ### Chaque employé est un `users`
@@ -57,6 +66,8 @@ Rejetée : aucun rôle personnalisable n'est demandé, et des politiques par rô
 
 - Le nom du membre propriétaire suit le nom affiché du compte (`PATCH /users/me`) ; « Propriétaire » si le compte n'en a pas.
 - Les colonnes du PIN et de l'activation arrivent avec la phase 4.
+- Les colonnes de séquence d'appareil et `device_checkpoints` arrivent avec la phase 6.
+- Un appareil révoqué garde sa file de ventes locale : il faut le réenregistrer (login du propriétaire) pour la synchroniser.
 
 ## Critères qui justifieraient de revisiter cette décision
 

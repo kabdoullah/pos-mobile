@@ -5,12 +5,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request, status
 
 from app.core.db import DbSession, TenantDbSession
-from app.core.dependencies import CurrentUserId
+from app.core.dependencies import CurrentDeviceId, CurrentUserId
 from app.core.email import EmailService, get_email_service
-from app.core.exceptions import StoreSuspendedError
+from app.core.exceptions import DeviceEnrollmentForbiddenError, StoreSuspendedError
 from app.core.rate_limit import client_ip, rate_limiter
 from app.modules.auth import schemas
 from app.modules.auth.service import AuthService, UserService, normalize_login_phone
+from app.modules.devices.schemas import DeviceRefreshRequest
 
 router = APIRouter()
 users_router = APIRouter()
@@ -38,6 +39,7 @@ _RESET_PER_IP = 10  # par heure
 _VERIFY_PER_IP = 10  # par heure
 _RESEND_VERIFICATION_PER_USER = 3  # par heure
 _UPDATE_EMAIL_PER_USER = 5  # par heure (chaque appel envoie un email)
+_STEP_UP_PER_USER = 5  # par minute
 
 
 def get_auth_service(
@@ -93,10 +95,11 @@ async def login(
     await rate_limiter.hit_many(attempt_keys)
     try:
         tokens = await service.login(payload)
-    except StoreSuspendedError:
-        # Levée seulement après vérification du mot de passe : identifiants
-        # justes, ce n'est pas un échec. Toute autre erreur (identifiants
-        # refusés, panne) laisse la tentative comptée.
+    except (StoreSuspendedError, DeviceEnrollmentForbiddenError):
+        # Boutique suspendue ou enregistrement d'appareil refusé : levées
+        # seulement après vérification du mot de passe, identifiants justes, ce
+        # n'est pas un échec. Toute autre erreur (identifiants refusés, panne)
+        # laisse la tentative comptée.
         await _clear_login_attempts(attempt_keys)
         raise
     await _clear_login_attempts(attempt_keys)
@@ -116,8 +119,46 @@ async def _clear_login_attempts(keys: tuple[tuple[str, int, int], ...]) -> None:
 async def refresh(
     payload: schemas.RefreshRequest, service: AuthServiceDep
 ) -> schemas.TokenResponse:
-    """Renouvelle l'access token à partir d'un refresh token valide."""
+    """Renouvelle l'access token à partir d'un refresh JWT historique.
+
+    Accepté jusqu'à LEGACY_REFRESH_UNTIL (401 LEGACY_REFRESH_EXPIRED ensuite).
+    """
     return await service.refresh(payload.refresh_token)
+
+
+@router.post(
+    "/device/refresh",
+    response_model=schemas.TokenResponse,
+    summary="Renouveler le jeton d'un appareil enregistré",
+)
+async def device_refresh(
+    payload: DeviceRefreshRequest, service: AuthServiceDep
+) -> schemas.TokenResponse:
+    """Échange le secret de l'appareil contre un jeton d'accès et un **nouveau** secret.
+
+    L'ancien secret ne vaut plus que 2 min (réponse perdue) ; présenté plus tard,
+    il révoque l'appareil. 401 DEVICE_REVOKED : appareil révoqué.
+    """
+    return await service.device_refresh(payload.device_refresh)
+
+
+@router.post(
+    "/step-up",
+    response_model=schemas.StepUpResponse,
+    summary="Authentification renforcée",
+)
+async def step_up(
+    payload: schemas.StepUpRequest,
+    service: AuthServiceDep,
+    user_id: CurrentUserId,
+    device_id: CurrentDeviceId,
+) -> schemas.StepUpResponse:
+    """Mot de passe du compte → jeton de 5 min pour l'en-tête X-Step-Up-Token.
+
+    403 si le mot de passe est faux. Lié au compte et à l'appareil du jeton.
+    """
+    await rate_limiter.hit(f"step_up:user:{user_id}", _STEP_UP_PER_USER, _MINUTE)
+    return await service.step_up(user_id, device_id, payload.password)
 
 
 @router.post(
