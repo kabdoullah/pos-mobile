@@ -35,6 +35,7 @@ from app.modules.auth.repository import (
     PasswordResetTokenRepository,
     UserRepository,
 )
+from app.modules.members.service import MemberService
 from app.modules.stores.service import StoreService
 
 logger = structlog.get_logger()
@@ -288,6 +289,8 @@ class UserService:
         user = await self.get_me(user_id)
         if "display_name" in payload.model_fields_set:
             user = await self.repo.update_display_name(user, payload.display_name)
+            # Le membre propriétaire porte le même nom (ADR-0019).
+            await MemberService(self.db).sync_owner_display_name(user.id, user.display_name)
         return user
 
     async def delete_me(self, user_id: UUID, password: str) -> None:

@@ -131,7 +131,7 @@ Certaines lectures précèdent le contexte boutique (connexion, création de bou
 - `REVOKE EXECUTE … FROM PUBLIC` puis `GRANT EXECUTE … TO pos_app`, dans la migration qui la crée ou la suivante (PostgreSQL accorde `EXECUTE` à `PUBLIC` par défaut) ;
 - un test vérifie les droits (`tests/test_store_owner_lookup_rls.py`) et `scripts/check-db-roles.sh` les contrôle sur le serveur.
 
-Toute nouvelle fonction de ce type suit les quatre points.
+Toute nouvelle fonction de ce type suit les quatre points. Depuis ADR-0019, la boutique d'un compte se résout par `active_membership_for_user(uuid)` (appartenance active), construite sur ce modèle ; `store_id_for_owner` ne sert plus qu'à la suppression de compte.
 
 ## Critères qui justifieraient de revisiter cette décision
 

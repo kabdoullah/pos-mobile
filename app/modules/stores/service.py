@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError, NotFoundError
 from app.core.images import LOGO_MAX_WIDTH, normalize_image
+from app.modules.members.service import MemberService
 from app.modules.stores import schemas
 from app.modules.stores.models import Store, StoreLogo
 from app.modules.stores.repository import StoreRepository
@@ -19,11 +20,13 @@ class StoreService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
         self.repo = StoreRepository(db)
+        self.members = MemberService(db)
 
-    async def create_for_user(self, user_id: UUID, payload: schemas.StoreCreate) -> Store:
-        """Crée une boutique pour l'utilisateur. Erreur si une boutique existe déjà."""
-        existing = await self.repo.get_by_owner_id(user_id)
-        if existing is not None:
+    async def create_for_user(
+        self, user_id: UUID, payload: schemas.StoreCreate, owner_display_name: str | None
+    ) -> Store:
+        """Crée une boutique et son membre propriétaire. Erreur si le compte a déjà une boutique."""
+        if await self.members.active_membership(user_id) is not None:
             raise ConflictError("A store already exists for this user.", field="owner_id")
 
         # Sous RLS, l'insertion n'est acceptée que dans le contexte de la boutique.
@@ -36,18 +39,34 @@ class StoreService:
             vat_subject=payload.vat_subject,
             receipt_footer_text=payload.receipt_footer_text,
         )
-        await self.repo.set_store_context(store.id)
-        return await self.repo.create(store)
+        return await self._create_with_owner(store, owner_display_name)
 
-    async def create_default_for_user(self, user_id: UUID) -> Store:
+    async def create_default_for_user(
+        self, user_id: UUID, owner_display_name: str | None = None
+    ) -> Store:
         """Crée une boutique vide avec les valeurs par défaut. Appelé à l'inscription."""
         store = Store(owner_id=user_id, name=_DEFAULT_STORE_NAME, id=uuid4())
+        return await self._create_with_owner(store, owner_display_name)
+
+    async def _create_with_owner(self, store: Store, owner_display_name: str | None) -> Store:
+        """Insère la boutique puis son membre propriétaire, dans la même transaction."""
         await self.repo.set_store_context(store.id)
-        return await self.repo.create(store)
+        store = await self.repo.create(store)
+        await self.members.create_owner(
+            store.id, store.owner_id, owner_display_name, store.roster_version
+        )
+        return store
 
     async def get_for_user(self, user_id: UUID) -> Store:
-        """Retourne la boutique de l'utilisateur ou lève NotFoundError."""
-        store = await self.repo.get_by_owner_id(user_id)
+        """Boutique dont le compte est membre actif, ou NotFoundError.
+
+        Pose aussi le contexte RLS de cette boutique pour la suite de la transaction.
+        """
+        membership = await self.members.active_membership(user_id)
+        if membership is None:
+            raise NotFoundError("Store not found.")
+        await self.repo.set_store_context(membership.store_id)
+        store = await self.repo.get_by_id(membership.store_id)
         if store is None:
             raise NotFoundError("Store not found.")
         return store
