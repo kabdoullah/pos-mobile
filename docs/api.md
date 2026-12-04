@@ -429,7 +429,7 @@ Implémenté dans `app/core/rate_limit.py` (fenêtre glissante, en mémoire) et 
 | `POST /auth/forgot-password` | 3 / h par email | 10 / h |
 | `POST /auth/register` | — | 10 / h |
 | `POST /auth/reset-password` | — | 10 / h |
-| `POST /auth/step-up` | 5 / min par compte | — |
+| `POST /auth/step-up` | 5 échecs / 15 min par compte (un succès remet à zéro) | — |
 
 Sur le login, seuls les échecs comptent et un succès remet les compteurs à zéro : une IP apporte au plus 5 échecs au compteur du numéro, donc bloquer un compte demande au moins 10 IP distinctes. Les limites strictes portent sur le compte visé : les opérateurs mobiles partagent souvent une IP entre de nombreux abonnés (CGNAT). Pas de limite sur les endpoints authentifiés. Le login admin a son propre verrouillage en base (5 échecs → 15 min).
 

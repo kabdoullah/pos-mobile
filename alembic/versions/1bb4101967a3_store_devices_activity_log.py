@@ -15,6 +15,8 @@ existante modifiée :
 - store_activity_log : journal immuable (trigger : ni UPDATE ni DELETE, sauf
   purge_store), créé dès cette phase (décision A5) ;
 - cash_sessions.store_device_id (nullable) + FK composite vers store_devices ;
+- users.legacy_refresh_cutoff_at (nullable) : refresh JWT historiques émis
+  avant le dernier enregistrement d'appareil refusés ;
 - RLS tenant + lecture admin sur les deux tables, trigger updated_at ;
 - purge_store recréée (journal, puis appareils avant les membres).
 
@@ -223,6 +225,8 @@ def upgrade() -> None:
             FOREIGN KEY (store_id, store_device_id) REFERENCES store_devices(store_id, id);
     """)
 
+    op.execute("ALTER TABLE users ADD COLUMN legacy_refresh_cutoff_at TIMESTAMPTZ NULL;")
+
     _create_purge_store(_PURGE_TABLES_AFTER)
 
 
@@ -244,3 +248,4 @@ def downgrade() -> None:
     op.execute("DROP TABLE store_activity_log;")
     op.execute("DROP FUNCTION IF EXISTS prevent_store_activity_log_modification();")
     op.execute("DROP TABLE store_devices;")
+    op.execute("ALTER TABLE users DROP COLUMN legacy_refresh_cutoff_at;")
