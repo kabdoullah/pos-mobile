@@ -31,6 +31,7 @@ class StoreContextMiddleware(BaseHTTPMiddleware):
         # Membre (claim `mid`) et session d'opérateur (claim `osat`, ADR-0020).
         request.state.member_id = None
         request.state.operator_session_at = None
+        request.state.operator_credential_version = None
 
         auth_header = request.headers.get("authorization")
         if auth_header and auth_header.lower().startswith("bearer "):
@@ -50,6 +51,7 @@ class StoreContextMiddleware(BaseHTTPMiddleware):
                         request.state.member_id = UUID(member_id)
                     if "osid" in payload:
                         request.state.operator_session_at = payload.get("osat")
+                        request.state.operator_credential_version = payload.get("cv")
                 if store_id:
                     request.state.store_id = UUID(store_id)
 

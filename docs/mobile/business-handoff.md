@@ -280,7 +280,8 @@ Hors ligne : vérificateur `pin:<member_id>` présent **et** `credential_version
 - **Renouvellement** : `POST /auth/device/refresh` avec `{"device_refresh": "…", "operator_token": "<jeton d'opérateur en cours, même expiré>"}`. La réponse contient, en plus des champs habituels :
   - `operator` : nouveau jeton d'opérateur (même session) ;
   - ou `operator: null` et `operator_session_end_reason` : `expired` (12 h), `credential_changed` (PIN changé ou réinitialisé), `member_disabled`, `invalid` → retour à la saisie du PIN. Le jeton d'appareil et le nouveau `device_refresh` restent valables : **les enregistrer comme d'habitude**.
-- `401 OPERATOR_SESSION_EXPIRED` sur une route : 12 h dépassées → saisie du PIN (pas de refresh).
+- `401 OPERATOR_SESSION_EXPIRED` sur une route : 12 h dépassées, PIN changé ou réinitialisé, ou membre désactivé → saisie du PIN (pas de refresh).
+- Le `step_up_token` est lié au membre qui l'a obtenu : l'oublier au changement d'utilisateur (`403 STEP_UP_REQUIRED` sinon).
 - Localement : verrouillage après 5 min d'inactivité (le déverrouillage redemande le PIN **du même membre**) et fin de session à 12 h, mesurée avec l'horloge monotone (`elapsedRealtime`).
 - Ne jamais garder le PIN en mémoire après la vérification.
 

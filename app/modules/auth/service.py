@@ -263,7 +263,7 @@ class AuthService:
         return response
 
     async def step_up(
-        self, user_id: UUID, device_id: UUID | None, password: str
+        self, user_id: UUID, device_id: UUID | None, member_id: UUID | None, password: str
     ) -> schemas.StepUpResponse:
         """Authentification renforcée : jeton de 5 min lié au compte et à l'appareil.
 
@@ -273,7 +273,7 @@ class AuthService:
         if user is None or not verify_password(password, user.password_hash):
             raise ForbiddenError("Invalid password.")
         return schemas.StepUpResponse(
-            step_up_token=create_step_up_token(user.id, device_id),
+            step_up_token=create_step_up_token(user.id, device_id, member_id),
             expires_in=settings.step_up_token_expire_minutes * 60,
         )
 

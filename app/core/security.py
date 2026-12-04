@@ -155,8 +155,14 @@ def create_refresh_token(user_id: UUID) -> str:
     )
 
 
-def create_step_up_token(user_id: UUID, device_id: UUID | None) -> str:
-    """Jeton d'authentification renforcée (5 min), lié au compte et à l'appareil."""
+def create_step_up_token(
+    user_id: UUID, device_id: UUID | None, member_id: UUID | None = None
+) -> str:
+    """Jeton d'authentification renforcée (5 min), lié au compte, à l'appareil et au membre.
+
+    Le membre (`mid`) empêche qu'un autre opérateur du même appareil réutilise
+    le jeton dans les 5 minutes (changement d'utilisateur).
+    """
     now = datetime.now(UTC)
     payload: dict[str, Any] = {
         "sub": str(user_id),
@@ -164,6 +170,7 @@ def create_step_up_token(user_id: UUID, device_id: UUID | None) -> str:
         "exp": now + timedelta(minutes=settings.step_up_token_expire_minutes),
         "type": "step_up",
         "dev": str(device_id) if device_id is not None else None,
+        "mid": str(member_id) if member_id is not None else None,
     }
     return jwt.encode(
         payload,

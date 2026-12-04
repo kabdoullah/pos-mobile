@@ -479,3 +479,62 @@ async def test_toutes_les_routes_refusent_une_session_de_plus_de_12_heures(
         if response.status_code != 401:
             accepted.append(f"{method} {path} -> {response.status_code}")
     assert accepted == []
+
+
+@pytest.mark.asyncio
+async def test_reinitialisation_coupe_la_session_aussitot(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Sans attendre l'expiration du jeton de 15 min."""
+    ctx = await _owner_device(client, db_session)
+    cashier = await _cashier(db_session, ctx["store_id"])
+    code = (await _reset(client, ctx, cashier)).json()["activation_code"]
+    cashier_token = (await _activate(client, ctx, cashier, code)).json()["access_token"]
+    assert (
+        await client.get("/api/v1/stores/me", headers=_bearer(cashier_token))
+    ).status_code == 200
+
+    await _reset(client, ctx, cashier)
+    after_reset = await client.get("/api/v1/stores/me", headers=_bearer(cashier_token))
+
+    assert _code(after_reset) == "OPERATOR_SESSION_EXPIRED"
+
+
+@pytest.mark.asyncio
+async def test_desactivation_coupe_la_session_aussitot(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ctx = await _owner_device(client, db_session)
+    cashier = await _cashier(db_session, ctx["store_id"])
+    code = (await _reset(client, ctx, cashier)).json()["activation_code"]
+    cashier_token = (await _activate(client, ctx, cashier, code)).json()["access_token"]
+    await db_session.execute(text("RESET ROLE"))
+    await db_session.execute(
+        text(
+            "UPDATE store_members SET is_active = false, disabled_at = now(), "
+            "disabled_roster_version = 2, disabled_reason = 'manual' WHERE id = :m"
+        ),
+        {"m": cashier},
+    )
+
+    r = await client.get("/api/v1/stores/me", headers=_bearer(cashier_token))
+
+    assert _code(r) == "OPERATOR_SESSION_EXPIRED"
+
+
+@pytest.mark.asyncio
+async def test_step_up_lie_au_membre(client: AsyncClient, db_session: AsyncSession) -> None:
+    """Le jeton de step-up du propriétaire ne sert pas au caissier qui prend l'appareil."""
+    ctx = await _owner_device(client, db_session)
+    other_device = (await _login(client, ctx["user"], _device("Autre"))).json()
+    cashier = await _cashier(db_session, ctx["store_id"])
+    code = (await _reset(client, ctx, cashier)).json()["activation_code"]
+    cashier_token = (await _activate(client, ctx, cashier, code)).json()["access_token"]
+    owner_step_up = (await _step_up(client, ctx["access_token"]))["X-Step-Up-Token"]
+
+    r = await client.post(
+        f"/api/v1/devices/{other_device['device_id']}/revoke",
+        headers={**_bearer(cashier_token), "X-Step-Up-Token": owner_step_up},
+    )
+
+    assert _code(r) == "STEP_UP_REQUIRED"

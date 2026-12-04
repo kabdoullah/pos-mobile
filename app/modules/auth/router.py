@@ -224,18 +224,21 @@ async def activate(
 )
 async def step_up(
     payload: schemas.StepUpRequest,
+    request: Request,
     service: AuthServiceDep,
     user_id: CurrentUserId,
     device_id: CurrentDeviceId,
 ) -> schemas.StepUpResponse:
     """Mot de passe du compte → jeton de 5 min pour l'en-tête X-Step-Up-Token.
 
-    403 si le mot de passe est faux. Lié au compte et à l'appareil du jeton.
+    403 si le mot de passe est faux. Lié au compte, à l'appareil et au membre
+    du jeton : un autre opérateur du même appareil ne peut pas le réutiliser.
     """
     # Comme le login : chaque essai compte, un succès remet le compteur à zéro.
     key = f"step_up:user:{user_id}"
     await rate_limiter.hit(key, _STEP_UP_FAILS_PER_USER, _LOGIN_WINDOW)
-    response = await service.step_up(user_id, device_id, payload.password)
+    member_id = getattr(request.state, "member_id", None)
+    response = await service.step_up(user_id, device_id, member_id, payload.password)
     await rate_limiter.clear(key)
     return response
 
