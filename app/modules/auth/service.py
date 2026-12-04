@@ -263,6 +263,9 @@ class AuthService:
 
     async def _enroll(self, user_id: UUID, device: DeviceInfo) -> schemas.TokenResponse:
         enrolled = await DeviceService(self.db).enroll_for_user(user_id, device)
+        # Les refresh JWT historiques déjà émis ne servent plus : un refresh volé
+        # ne peut ni réenregistrer un appareil révoqué, ni ouvrir de session.
+        await self.repo.cut_off_legacy_refresh(user_id)
         return self._device_tokens(user_id, enrolled)
 
     @staticmethod
@@ -294,7 +297,9 @@ class AuthService:
             raise UnauthorizedError("User not found or disabled.")
         # Refresh antérieur au dernier changement de mot de passe, ou ancien
         # refresh sans iat après un changement : session révoquée (TD-4).
-        if session_revoked(payload.get("iat"), user.password_changed_at):
+        if session_revoked(payload.get("iat"), user.password_changed_at) or session_revoked(
+            payload.get("iat"), user.legacy_refresh_cutoff_at
+        ):
             raise UnauthorizedError("Session expired.")
         return user
 

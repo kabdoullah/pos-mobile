@@ -126,6 +126,8 @@ Réponse `200` : comme le login avec `device`. Supprimer alors l'ancien `refresh
 - `403 DEVICE_ENROLLMENT_FORBIDDEN` : compte non propriétaire ; continuer avec l'ancien refresh.
 - `401` / `401 LEGACY_REFRESH_EXPIRED` : demander le login (avec `device`).
 
+Un ancien refresh ne sert qu'une fois : **dès qu'un appareil du compte est enregistré** (login avec `device` ou `/devices/enroll`), tous les anciens refresh déjà émis pour ce compte sont refusés (`401`). Une autre app 1.4.x encore connectée sur le même compte devra se reconnecter à son prochain renouvellement.
+
 Le serveur accepte l'ancien refresh (`/auth/refresh` et `/devices/enroll`) jusqu'à `LEGACY_REFRESH_UNTIL`, réglage fixé seulement quand la nouvelle app sera adoptée. Ensuite, `/auth/refresh` répond `401 LEGACY_REFRESH_EXPIRED` → écran de login.
 
 ### 6. Écran « Appareils » (propriétaire)
@@ -158,7 +160,7 @@ Le serveur accepte l'ancien refresh (`/auth/refresh` et `/devices/enroll`) jusqu
 Les actions sensibles demandent le mot de passe, valable 5 minutes.
 
 1. `POST /api/v1/auth/step-up` (Bearer) avec `{"password": "…"}` → `200 {"step_up_token": "…", "expires_in": 300}`.
-   - `403 FORBIDDEN` : mot de passe faux (**pas** de refresh sur ce 403). `429` après 5 essais par minute.
+   - `403 FORBIDDEN` : mot de passe faux (**pas** de refresh sur ce 403). `429` après 5 échecs en 15 minutes (un succès remet le compteur à zéro).
 2. `POST /api/v1/devices/{id}/revoke` avec l'en-tête `X-Step-Up-Token: <step_up_token>` → `200` + l'appareil (`revoke_reason: "owner_revoked"`). Idempotent.
    - `403 STEP_UP_REQUIRED` : jeton absent, expiré, ou obtenu sur un autre appareil → redemander le mot de passe.
 
