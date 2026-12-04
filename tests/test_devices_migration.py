@@ -101,6 +101,16 @@ async def test_migration_store_devices() -> None:
 
     again = await _alembic("upgrade", _TARGET)
     assert again.returncode == 0, again.stderr
+
+    # Correctif 026b9d9a9391 : colonne de coupure des anciens refresh, aller-retour.
+    cutoff = (
+        "SELECT count(*) FROM information_schema.columns "
+        "WHERE table_name = 'users' AND column_name = 'legacy_refresh_cutoff_at'"
+    )
+    assert (await _alembic("upgrade", "026b9d9a9391")).returncode == 0
+    assert await _sql(cutoff) == [(1,)]
+    assert (await _alembic("downgrade", _TARGET)).returncode == 0
+    assert await _sql(cutoff) == [(0,)]
     await _sql(
         "INSERT INTO store_devices (store_id, installation_id, name, platform, app_build, "
         "enrolled_by_member_id, refresh_hash, refresh_rotated_at, last_seen_at) "
