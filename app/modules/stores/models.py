@@ -3,7 +3,17 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.dialects.postgresql import UUID as SQLUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -44,6 +54,12 @@ class Store(Base):
     # Compteur des numéros de retour (trigger generate_return_number, ADR-0010).
     next_return_number: Mapped[int] = mapped_column(
         Integer, nullable=False, default=1, server_default="1"
+    )
+
+    # Version de la liste des membres (ADR-0019) : +1 à chaque désactivation ou
+    # réactivation, pour que les appareils sachent leur liste périmée.
+    roster_version: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=1, server_default="1"
     )
 
     created_at: Mapped[datetime] = mapped_column(

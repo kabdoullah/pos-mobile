@@ -7,6 +7,7 @@ from fastapi import APIRouter, Header, Response, UploadFile, status
 from app.core.db import DbSession, TenantDbSession
 from app.core.dependencies import CurrentStoreId, CurrentUserId
 from app.core.images import MAX_UPLOAD_BYTES, image_response
+from app.modules.auth.service import UserService
 from app.modules.stores import schemas
 from app.modules.stores.service import StoreService
 
@@ -25,7 +26,8 @@ async def create_store(
     user_id: CurrentUserId,
 ) -> schemas.StoreResponse:
     """Crée une boutique pour l'utilisateur courant. 409 si une boutique existe déjà."""
-    store = await StoreService(db).create_for_user(user_id, payload)
+    display_name = await UserService(db).get_display_name(user_id)
+    store = await StoreService(db).create_for_user(user_id, payload, display_name)
     return schemas.StoreResponse.model_validate(store)
 
 

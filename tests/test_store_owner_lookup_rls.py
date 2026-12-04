@@ -20,6 +20,7 @@ from app.modules.stores import schemas as store_schemas
 from app.modules.stores.models import Store
 from app.modules.stores.repository import StoreRepository
 from app.modules.stores.service import StoreService
+from tests.factories import add_owner_member
 
 _PASSWORD = "motdepasse-test-1"
 
@@ -30,8 +31,10 @@ async def _user(db: AsyncSession, phone: str, *, with_store: bool) -> User:
     db.add(user)
     await db.flush()
     if with_store:
-        db.add(Store(owner_id=user.id, name=f"Boutique {phone}"))
+        store = Store(owner_id=user.id, name=f"Boutique {phone}")
+        db.add(store)
         await db.flush()
+        await add_owner_member(db, store)
     return user
 
 
@@ -81,11 +84,11 @@ async def test_creation_de_boutique_sous_rls(db_session: AsyncSession) -> None:
     await _as_app_role(db_session)
     service = StoreService(db_session)
 
-    store = await service.create_for_user(user.id, store_schemas.StoreCreate(name="Chez Awa"))
+    store = await service.create_for_user(user.id, store_schemas.StoreCreate(name="Chez Awa"), None)
 
     assert store.owner_id == user.id
     with pytest.raises(ConflictError):
-        await service.create_for_user(user.id, store_schemas.StoreCreate(name="Doublon"))
+        await service.create_for_user(user.id, store_schemas.StoreCreate(name="Doublon"), None)
 
 
 @pytest.mark.asyncio

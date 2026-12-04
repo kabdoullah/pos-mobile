@@ -86,6 +86,7 @@ Only raise exceptions from `core/exceptions.py`: `NotFoundError`, `ConflictError
 - `core/exceptions.py` — all exception types + centralized error handler
 - `modules/auth/` — registration, login, token refresh, PIN login, store setup
 - `modules/stores/` — store profile, settings
+- `modules/members/` — membres d'une boutique (`store_members` : propriétaire, puis employés) ; la boutique d'un compte se résout par son appartenance active (`active_membership_for_user`), voir ADR-0019
 - `modules/catalog/` — products (with soft delete via `deleted_at`)
 - `modules/sales/` — append-only sales, immutable after creation
 - `modules/sync/` — sync queue, dirty-flag catalog syncs

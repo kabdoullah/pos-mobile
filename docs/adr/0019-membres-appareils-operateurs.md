@@ -1,0 +1,64 @@
+# ADR-0019 : Membres, appareils et opérateurs (Ma Caisse Business)
+
+## Statut
+
+Accepté — 4 décembre 2026. Remplace en partie ADR-0006 (PIN des employés), amende ADR-0002 et ADR-0011.
+
+Conception complète : `docs/architecture/business-employee-security-design.md` (décisions métier DM-1 à DM-24 et techniques TD-1 à TD-11, validées le 2 décembre 2026). Cette ADR en retient les décisions structurantes ; elle est mise en œuvre phase par phase (§15 du document).
+
+## Contexte
+
+La formule Business permet à plusieurs personnes de travailler dans une même boutique, sur des appareils partagés, y compris hors ligne. Le modèle actuel suppose un seul utilisateur par boutique : `stores.owner_id` identifie à la fois le propriétaire et l'auteur de toute opération, le PIN est local et unique, le refresh JWT est irrévocable.
+
+Un employé n'a pas toujours de téléphone ni d'email, alors que `users.phone_number` est obligatoire et unique et que l'email est exigé (ADR-0013).
+
+## Décision
+
+1. **Table d'appartenance `store_members`**, distincte de `users` : boutique, compte facultatif (`user_id` NULL pour un employé sans compte), nom affiché, rôle fixe (`owner`, `manager`, `cashier`), statut actif ou désactivé avec son motif (`manual` ou `plan_downgrade`). Un membre n'est jamais supprimé : il reste l'auteur de l'historique (trigger anti-DELETE, sauf `purge_store`).
+2. **Un membre `owner` par boutique**, créé par migration depuis `stores.owner_id`, puis à chaque création de boutique. La boutique d'un compte se résout par son **appartenance active**, plus par `owner_id`. `owner_id` et `store_id_for_owner` sont conservés jusqu'à la contraction (fin de la phase 10), et ne servent plus qu'à la suppression de compte.
+3. **Recherche de l'appartenance au login** par la fonction `active_membership_for_user` (`SECURITY DEFINER`, `EXECUTE` réservé à `pos_app`, motif d'ADR-0002). Elle ne renvoie que les identifiants et le rôle ; le reste se lit sous RLS.
+4. **Unicités en base** : un propriétaire actif par boutique, un compte au plus une fois par boutique, un compte actif dans une seule boutique (V1, login sans choix de boutique), noms distincts parmi les membres actifs.
+5. **`stores.roster_version`** : version de la liste des membres, incrémentée à chaque désactivation ou réactivation, pour que les appareils détectent une liste périmée.
+6. **RLS = isolation entre boutiques**, plus une lecture admin plateforme. Les rôles sont contrôlés par le backend (matrice fixe dans le code), pas par la RLS.
+7. Phases suivantes (même document) : appareils enrôlés avec secret de rafraîchissement rotatif (phase 3), PIN à 6 chiffres par membre vérifié par le serveur en ligne et localement hors ligne (phase 4), permissions par rôle (phase 5), attribution des opérations hors ligne par séquence d'appareil et points de contrôle serveur (phase 6).
+
+## Alternatives considérées
+
+### Chaque employé est un `users`
+
+Rejetée : téléphone et email obligatoires et uniques, table d'identité sans RLS ; changement destructif pour un employé qui n'a ni l'un ni l'autre.
+
+### Supprimer `stores.owner_id` tout de suite
+
+Rejetée : utilisé partout (admin, abonnements, suppression de compte). La bascule expand/contract évite une coupure et permet de redéployer l'image précédente.
+
+### Variable `app.current_user_id` et politique RLS de recherche
+
+Rejetée : un second mécanisme pour le même besoin, alors que le modèle `SECURITY DEFINER` est déjà en production et testé sous `pos_app`.
+
+### Permissions en base ou RLS par rôle
+
+Rejetée : aucun rôle personnalisable n'est demandé, et des politiques par rôle compliqueraient chaque table sans protéger d'une autre boutique.
+
+## Conséquences
+
+### Positives
+
+- Un employé sans compte peut exister ; l'historique garde son auteur même après désactivation ou suppression du compte (`user_id` passe à NULL).
+- La base garantit les règles d'unicité et qu'un membre ne peut être supprimé.
+- Phase 2 sans changement visible : login, refresh et routes boutique se comportent comme avant.
+
+### Négatives
+
+- Deux sources de vérité pour le propriétaire (`owner_id` et le membre `owner`) jusqu'à la contraction.
+- Une boutique créée directement en base (tests, scripts) doit aussi recevoir son membre `owner`, sinon le compte n'a plus de boutique.
+
+### Neutres
+
+- Le nom du membre propriétaire suit le nom affiché du compte (`PATCH /users/me`) ; « Propriétaire » si le compte n'en a pas.
+- Les colonnes du PIN et de l'activation arrivent avec la phase 4.
+
+## Critères qui justifieraient de revisiter cette décision
+
+- Un compte doit pouvoir travailler dans plusieurs boutiques (lever `uq_store_members_user_single_store`, choix de boutique au login).
+- Transfert de propriété ou rôles personnalisables demandés.
