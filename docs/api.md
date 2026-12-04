@@ -119,12 +119,25 @@ Liste non exhaustive des endpoints principaux. Voir Swagger pour les schémas co
 ```
 POST   /api/v1/auth/register             Créer un compte
 POST   /api/v1/auth/login                Obtenir un JWT
-POST   /api/v1/auth/refresh              Renouveler un JWT
+POST   /api/v1/auth/refresh              Renouveler un JWT (refresh historique, jusqu'à LEGACY_REFRESH_UNTIL)
+POST   /api/v1/auth/device/refresh       Renouveler le jeton d'un appareil enregistré (secret rotatif)
+POST   /api/v1/auth/step-up              Mot de passe → jeton X-Step-Up-Token (5 min)
 POST   /api/v1/auth/forgot-password      Demander un email de reset
 POST   /api/v1/auth/reset-password       Confirmer le reset avec token
 POST   /api/v1/auth/verify-email         Confirmer l'email avec token
 GET    /api/v1/auth/me                   Profil de l'utilisateur connecté
 ```
+
+### Appareils enregistrés (ADR-0019)
+
+```
+POST   /api/v1/devices/enroll            Enregistrer l'appareil avec l'ancien refresh JWT (transition)
+GET    /api/v1/devices                   Appareils de la boutique (propriétaire)
+POST   /api/v1/devices/{id}/revoke       Révoquer un appareil (propriétaire + X-Step-Up-Token)
+POST   /api/v1/devices/me/unenroll       Retirer l'appareil appelant (409 si caisse ouverte)
+```
+
+Contrat détaillé côté app : `docs/mobile/business-handoff.md`.
 
 ### Profil
 
@@ -416,6 +429,7 @@ Implémenté dans `app/core/rate_limit.py` (fenêtre glissante, en mémoire) et 
 | `POST /auth/forgot-password` | 3 / h par email | 10 / h |
 | `POST /auth/register` | — | 10 / h |
 | `POST /auth/reset-password` | — | 10 / h |
+| `POST /auth/step-up` | 5 / min par compte | — |
 
 Sur le login, seuls les échecs comptent et un succès remet les compteurs à zéro : une IP apporte au plus 5 échecs au compteur du numéro, donc bloquer un compte demande au moins 10 IP distinctes. Les limites strictes portent sur le compte visé : les opérateurs mobiles partagent souvent une IP entre de nombreux abonnés (CGNAT). Pas de limite sur les endpoints authentifiés. Le login admin a son propre verrouillage en base (5 échecs → 15 min).
 

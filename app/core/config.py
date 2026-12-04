@@ -1,5 +1,6 @@
 """Configuration centralisée chargée depuis les variables d'environnement."""
 
+from datetime import datetime
 from functools import lru_cache
 from typing import Literal
 
@@ -34,6 +35,15 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 60
     jwt_refresh_token_expire_days: int = 30
+    # Appareils enregistrés (ADR-0019, phase 3 de Business) : jeton d'accès court,
+    # secret de rafraîchissement tourné à chaque usage.
+    device_access_token_expire_minutes: int = 15
+    device_refresh_grace_seconds: int = 120
+    device_inactivity_days: int = 60
+    step_up_token_expire_minutes: int = 5
+    # Fin de l'ancien refresh JWT (DM-14) : 60 jours après la publication de
+    # l'app qui enregistre les appareils. Vide = pas de fin (transition en cours).
+    legacy_refresh_until: datetime | None = None
 
     # Email (API HTTP Brevo — port 443, marche derrière hébergeurs bloquant SMTP)
     email_enabled: bool = True

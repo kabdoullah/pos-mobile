@@ -20,6 +20,7 @@ from app.modules.auth.deeplink_router import router as deeplink_router
 from app.modules.auth.router import router as auth_router, users_router
 from app.modules.cash_register.router import router as cash_router
 from app.modules.catalog.router import categories_router, router as catalog_router
+from app.modules.devices.router import router as devices_router
 from app.modules.inventory.router import router as inventory_router
 from app.modules.sales.router import router as sales_router
 from app.modules.stores.router import router as stores_router
@@ -65,6 +66,7 @@ app.include_router(admin_router, prefix=f"{api_v1_prefix}/admin", tags=["admin"]
 app.include_router(auth_router, prefix=f"{api_v1_prefix}/auth", tags=["auth"])
 app.include_router(users_router, prefix=f"{api_v1_prefix}/users", tags=["users"])
 app.include_router(stores_router, prefix=f"{api_v1_prefix}/stores", tags=["stores"])
+app.include_router(devices_router, prefix=f"{api_v1_prefix}/devices", tags=["devices"])
 app.include_router(catalog_router, prefix=f"{api_v1_prefix}/products", tags=["catalog"])
 app.include_router(categories_router, prefix=f"{api_v1_prefix}/categories", tags=["catalog"])
 app.include_router(sales_router, prefix=f"{api_v1_prefix}/sales", tags=["sales"])

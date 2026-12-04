@@ -41,6 +41,7 @@ Map these `code` + `detail` combinations to French UI messages on the frontend.
 |-------|------|-------|-------|
 | `Invalid email or password.` | `UNAUTHORIZED` | — | Email not found OR password wrong. Intentionally vague. |
 | `Account is disabled.` | `UNAUTHORIZED` | — | User account `is_active = false` |
+| `Only the store owner can enroll a device.` | `DEVICE_ENROLLMENT_FORBIDDEN` | — | 403. `device` sent by an account that is not the store owner (ADR-0019) |
 
 #### Refresh Token (`POST /api/v1/auth/refresh`)
 
@@ -48,12 +49,38 @@ Map these `code` + `detail` combinations to French UI messages on the frontend.
 |-------|------|-------|-------|
 | `Invalid or expired refresh token.` | `UNAUTHORIZED` | — | Refresh token missing, malformed, or past expiry |
 | `User not found or disabled.` | `UNAUTHORIZED` | — | User deleted or deactivated after token creation |
+| — | `LEGACY_REFRESH_EXPIRED` | — | 401. Past `LEGACY_REFRESH_UNTIL`: log in again (with `device`) |
+
+#### Device refresh (`POST /api/v1/auth/device/refresh`)
+
+| Error | Code | Field | Notes |
+|-------|------|-------|-------|
+| `Invalid device refresh.` | `UNAUTHORIZED` | — | 401. Unknown or malformed secret. Device NOT revoked |
+| — | `DEVICE_REVOKED` | — | 401. Device revoked (owner, reuse, password reset, inactivity, unenroll). Also returned by every protected route |
+
+#### Step-up (`POST /api/v1/auth/step-up`) and step-up protected routes
+
+| Error | Code | Field | Notes |
+|-------|------|-------|-------|
+| `Invalid password.` | `FORBIDDEN` | — | 403. Wrong password (403, not 401: no token refresh) |
+| — | `STEP_UP_REQUIRED` | — | 403. `X-Step-Up-Token` missing, expired, or from another account/device |
 
 #### Reset Password (`POST /api/v1/auth/reset-password`)
 
 | Error | Code | Field | Notes |
 |-------|------|-------|-------|
 | `Invalid or expired token.` | `VALIDATION_ERROR` | — | Reset token missing, malformed, expired, or already used |
+
+---
+
+### Devices Module (`/api/v1/devices*`)
+
+| Error | Code | Field | Notes |
+|-------|------|-------|-------|
+| `Only the store owner can manage devices.` | `OWNER_REQUIRED` | — | 403 |
+| `Close the cash session open on this device first.` | `CASH_SESSION_OPEN` | — | 409, `POST /devices/me/unenroll` |
+| `This request does not come from an enrolled device.` | `VALIDATION_ERROR` | — | 422, `POST /devices/me/unenroll` with a legacy token |
+| `Device not found.` | `NOT_FOUND` | — | 404, `POST /devices/{id}/revoke` |
 
 ---
 

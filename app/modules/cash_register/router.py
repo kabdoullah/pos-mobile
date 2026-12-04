@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response, status
 
 from app.core.db import TenantDbSession
-from app.core.dependencies import CurrentStoreId, CurrentUserId
+from app.core.dependencies import CurrentDeviceId, CurrentStoreId, CurrentUserId
 from app.modules.cash_register.schemas import (
     CashMovementCreate,
     CashMovementResponse,
@@ -40,6 +40,7 @@ async def open_cash_session(
     db: TenantDbSession,
     store_id: CurrentStoreId,
     user_id: CurrentUserId,
+    store_device_id: CurrentDeviceId,
 ) -> CashSessionResponse:
     """Ouvre la caisse d'un appareil. **201** : créée ; **200** : retry du même `id`.
 
@@ -47,7 +48,9 @@ async def open_cash_session(
     """
     if payload.opening_count:
         await SubscriptionService(db).require(store_id, Feature.cash_count, payload.opened_at)
-    session, created = await CashSessionService(db).open(store_id, user_id, payload)
+    session, created = await CashSessionService(db).open(
+        store_id, user_id, payload, store_device_id
+    )
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
     return CashSessionResponse.model_validate(session)
 

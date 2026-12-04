@@ -53,6 +53,46 @@ class ForbiddenError(AppError):
     code = "FORBIDDEN"
 
 
+class DeviceRevokedError(UnauthorizedError):
+    """Appareil révoqué ou expiré : l'app affiche « Appareil révoqué » et garde sa file."""
+
+    code = "DEVICE_REVOKED"
+
+    def __init__(self) -> None:
+        super().__init__("Device is revoked.")
+
+
+class LegacyRefreshExpiredError(UnauthorizedError):
+    """Ancien refresh JWT présenté après la fin de la transition (DM-14)."""
+
+    code = "LEGACY_REFRESH_EXPIRED"
+
+    def __init__(self) -> None:
+        super().__init__("Legacy refresh token is no longer accepted. Log in again.")
+
+
+class DeviceEnrollmentForbiddenError(ForbiddenError):
+    """Seul le propriétaire d'une boutique enregistre un appareil (ADR-0019).
+
+    Levée au login après vérification du mot de passe : le login ne la compte
+    pas comme un échec.
+    """
+
+    code = "DEVICE_ENROLLMENT_FORBIDDEN"
+
+    def __init__(self) -> None:
+        super().__init__("Only the store owner can enroll a device.")
+
+
+class StepUpRequiredError(ForbiddenError):
+    """Action sensible sans authentification renforcée valide (X-Step-Up-Token)."""
+
+    code = "STEP_UP_REQUIRED"
+
+    def __init__(self) -> None:
+        super().__init__("Step-up authentication required.")
+
+
 class StoreSuspendedError(ForbiddenError):
     """La boutique est suspendue par la plateforme."""
 

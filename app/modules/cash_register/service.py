@@ -126,7 +126,11 @@ class CashSessionService:
         )
 
     async def open(
-        self, store_id: UUID, user_id: UUID, payload: CashSessionOpen
+        self,
+        store_id: UUID,
+        user_id: UUID,
+        payload: CashSessionOpen,
+        store_device_id: UUID | None = None,
     ) -> tuple[CashSession, bool]:
         """Ouvre une session ; (session, créée ?). Idempotent sur l'id client.
 
@@ -140,6 +144,7 @@ class CashSessionService:
             id=payload.id,
             store_id=store_id,
             device_id=payload.device_id,
+            store_device_id=store_device_id,
             status="open",
             opening_amount=payload.opening_amount,
             opening_note=payload.opening_note,
@@ -325,6 +330,10 @@ class CashSessionService:
     async def exists(self, session_id: UUID) -> bool:
         """True si la session est visible (RLS : une session d'une autre boutique est absente)."""
         return await self.repo.get_by_id(session_id) is not None
+
+    async def has_open_session(self, device_id: UUID) -> bool:
+        """Vrai si une session est ouverte sur cet appareil (identifiant d'installation)."""
+        return await self.repo.get_open_for_device(device_id) is not None
 
     async def get_active(self, device_id: UUID) -> CashSessionDetailResponse:
         """Session ouverte de l'appareil, avec résumé et mouvements ; 404 sinon."""
