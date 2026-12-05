@@ -5,8 +5,9 @@ from typing import Annotated
 from fastapi import APIRouter, Header, Response, UploadFile, status
 
 from app.core.db import DbSession, TenantDbSession
-from app.core.dependencies import CurrentStoreId, CurrentUserId
+from app.core.dependencies import CurrentStoreId, CurrentUserId, permission
 from app.core.images import MAX_UPLOAD_BYTES, image_response
+from app.core.permissions import Permission
 from app.modules.auth.service import UserService
 from app.modules.stores import schemas
 from app.modules.stores.service import StoreService
@@ -35,6 +36,7 @@ async def create_store(
     "/me",
     response_model=schemas.StoreResponse,
     summary="Ma boutique",
+    dependencies=[permission(Permission.STORE_VIEW)],
 )
 async def get_my_store(
     db: TenantDbSession,
@@ -50,6 +52,7 @@ async def get_my_store(
     "/me",
     response_model=schemas.StoreResponse,
     summary="Mettre à jour ma boutique",
+    dependencies=[permission(Permission.STORE_SETTINGS)],
 )
 async def update_my_store(
     payload: schemas.StoreUpdate,
@@ -71,6 +74,7 @@ async def update_my_store(
     "/me/logo",
     response_model=schemas.StoreResponse,
     summary="Définir le logo de ma boutique",
+    dependencies=[permission(Permission.STORE_SETTINGS)],
 )
 async def upload_my_logo(
     file: UploadFile,
@@ -96,6 +100,7 @@ async def upload_my_logo(
         status.HTTP_404_NOT_FOUND: {"description": "Pas de logo"},
     },
     summary="Logo de ma boutique",
+    dependencies=[permission(Permission.STORE_VIEW)],
 )
 async def get_my_logo(
     db: TenantDbSession,
@@ -112,6 +117,7 @@ async def get_my_logo(
     "/me/logo",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Retirer le logo de ma boutique",
+    dependencies=[permission(Permission.STORE_SETTINGS)],
 )
 async def delete_my_logo(
     db: TenantDbSession,

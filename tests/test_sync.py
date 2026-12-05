@@ -16,6 +16,7 @@ from app.modules.auth.models import User
 from app.modules.catalog.models import Product
 from app.modules.sales.service import SaleService
 from app.modules.stores.models import Store
+from tests.factories import add_owner_member
 
 _DUMMY_HASH = "$argon2id$v=19$m=65536,t=3,p=4$dGVzdA$dGVzdGhhc2g"
 
@@ -40,6 +41,7 @@ async def _create_store(db: AsyncSession, owner_id: UUID, name: str = "Ma boutiq
     db.add(store)
     await db.flush()
     await db.refresh(store)
+    await add_owner_member(db, store)
     return store
 
 

@@ -165,7 +165,7 @@ async def test_gestion_des_appareils_reservee_au_proprietaire(
     r = await client.get("/api/v1/devices", headers=auth_headers(cashier.id, store_id))
 
     assert r.status_code == 403
-    assert _code(r) == "OWNER_REQUIRED"
+    assert _code(r) == "PERMISSION_DENIED"
 
 
 @pytest.mark.asyncio

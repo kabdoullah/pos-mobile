@@ -5,7 +5,8 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response, status
 
 from app.core.db import TenantDbSession
-from app.core.dependencies import CurrentDeviceId, CurrentStoreId, CurrentUserId
+from app.core.dependencies import CurrentDeviceId, CurrentStoreId, CurrentUserId, permission
+from app.core.permissions import Permission
 from app.modules.cash_register.schemas import (
     CashMovementCreate,
     CashMovementResponse,
@@ -33,6 +34,7 @@ router = APIRouter()
         },
     },
     summary="Ouvrir une session de caisse",
+    dependencies=[permission(Permission.CASH_OPEN)],
 )
 async def open_cash_session(
     payload: CashSessionOpen,
@@ -61,6 +63,7 @@ async def open_cash_session(
     response_model=CashSessionDetailResponse,
     status_code=status.HTTP_200_OK,
     summary="Session ouverte d'un appareil",
+    dependencies=[permission(Permission.CASH_OPEN)],
 )
 async def get_active_cash_session(
     db: TenantDbSession,
@@ -77,6 +80,7 @@ async def get_active_cash_session(
     response_model=CashSessionPage,
     status_code=status.HTTP_200_OK,
     summary="Historique des sessions de caisse",
+    dependencies=[permission(Permission.CASH_VIEW)],
 )
 async def list_cash_sessions(
     db: TenantDbSession,
@@ -95,6 +99,7 @@ async def list_cash_sessions(
     response_model=CashSessionDetailResponse,
     status_code=status.HTTP_200_OK,
     summary="Détail d'une session de caisse",
+    dependencies=[permission(Permission.CASH_VIEW)],
 )
 async def get_cash_session(
     session_id: UUID,
@@ -119,6 +124,7 @@ async def get_cash_session(
         },
     },
     summary="Entrée ou sortie d'espèces",
+    dependencies=[permission(Permission.CASH_MOVEMENT)],
 )
 async def record_cash_movement(
     session_id: UUID,
@@ -154,6 +160,7 @@ async def record_cash_movement(
         },
     },
     summary="Clôturer une session de caisse",
+    dependencies=[permission(Permission.CASH_CLOSE)],
 )
 async def close_cash_session(
     session_id: UUID,

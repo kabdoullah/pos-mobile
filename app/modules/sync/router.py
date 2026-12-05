@@ -5,8 +5,9 @@ from datetime import datetime
 from fastapi import APIRouter, Query, Response, status
 
 from app.core.db import TenantDbSession
-from app.core.dependencies import CurrentStoreId, CurrentUserId
+from app.core.dependencies import CurrentStoreId, CurrentUserId, permission
 from app.core.exceptions import ValidationError
+from app.core.permissions import Permission
 from app.modules.sync.schemas import (
     CategorySyncRequest,
     CategorySyncResponse,
@@ -28,6 +29,7 @@ router = APIRouter()
     response_model=SalesBatchSyncResponse,
     status_code=status.HTTP_200_OK,
     summary="Push de ventes en mode best-effort, idempotent par UUID",
+    dependencies=[permission(Permission.SALES_CREATE)],
 )
 async def sync_sales_batch(
     payload: SalesBatchSyncRequest,
@@ -49,6 +51,7 @@ async def sync_sales_batch(
     response_model=ReturnsBatchSyncResponse,
     status_code=status.HTTP_200_OK,
     summary="Push de retours clients en mode best-effort, idempotent par UUID",
+    dependencies=[permission(Permission.RETURNS_CREATE)],
 )
 async def sync_returns_batch(
     payload: ReturnsBatchSyncRequest,
@@ -79,6 +82,7 @@ async def sync_returns_batch(
         },
     },
     summary="Synchroniser l'état d'un produit (upsert last-write-wins)",
+    dependencies=[permission(Permission.CATALOG_EDIT)],
 )
 async def sync_product(
     payload: ProductSyncRequest,
@@ -110,6 +114,7 @@ async def sync_product(
         },
     },
     summary="Synchroniser l'état d'une catégorie (upsert last-write-wins)",
+    dependencies=[permission(Permission.CATALOG_EDIT)],
 )
 async def sync_category(
     payload: CategorySyncRequest,
@@ -131,6 +136,7 @@ async def sync_category(
     "/changes",
     response_model=SyncChangesResponse,
     summary="Pull des changements depuis une date (sync initiale ou incrémentale)",
+    dependencies=[permission(Permission.CATALOG_VIEW)],
 )
 async def get_changes(
     db: TenantDbSession,

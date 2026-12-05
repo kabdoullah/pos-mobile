@@ -16,7 +16,13 @@ from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.exceptions import NotFoundError, PinLockedError, ValidationError
+from app.core.exceptions import (
+    NotFoundError,
+    PermissionDeniedError,
+    PinLockedError,
+    ValidationError,
+)
+from app.core.permissions import Permission, permissions_for
 from app.core.security import (
     access_token_lifetime,
     create_operator_token,
@@ -29,7 +35,6 @@ from app.modules.activity.service import ActivityService
 from app.modules.members import schemas
 from app.modules.members.exceptions import (
     ActivationInvalidError,
-    OwnerRequiredError,
     PinAlreadySetError,
     PinBlockedError,
     PinInvalidError,
@@ -130,6 +135,7 @@ def _profile(member: StoreMember) -> schemas.MemberProfile:
         role=schemas.MemberRole(member.role),
         credential_version=member.credential_version,
         pin_set=member.pin_hash is not None,
+        permissions=sorted(permissions_for(member.role)),
     )
 
 
@@ -253,7 +259,8 @@ class PinService:
         if version is None:
             if member is not None and member.role == schemas.MemberRole.OWNER.value:
                 raise PinAlreadySetError
-            raise OwnerRequiredError
+            # Un employé reçoit son premier PIN par code d'activation (TD-1).
+            raise PermissionDeniedError(Permission.MEMBERS_MANAGE)
         assert member is not None
         await self.db.refresh(member)
         await self.activity.record(
@@ -312,10 +319,8 @@ class PinService:
 
         Le propriétaire ne connaît jamais le PIN (DM-3). Son propre PIN se
         change par PUT /members/me/pin avec l'authentification renforcée.
+        La route exige `members.manage` (ADR-0021).
         """
-        owner = await self.repo.get_by_id(owner_member_id)
-        if owner is None or not owner.is_active or owner.role != schemas.MemberRole.OWNER.value:
-            raise OwnerRequiredError
         target = await self.repo.get_by_id(target_id, for_update=True)
         if target is None or not target.is_active:
             raise NotFoundError("Member not found.")

@@ -1,6 +1,6 @@
 """Dépendances FastAPI réutilisables (auth, current user, etc.)."""
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import Depends, Header, Request
@@ -11,10 +11,12 @@ from app.core.db import get_db, set_store_context
 from app.core.exceptions import (
     DeviceRevokedError,
     OperatorSessionExpiredError,
+    PermissionDeniedError,
     StepUpRequiredError,
     UnauthorizedError,
     ValidationError,
 )
+from app.core.permissions import Permission, permissions_for
 from app.core.security import decode_token, operator_session_expired, session_revoked
 
 
@@ -52,7 +54,29 @@ async def get_current_user_id(
     device_id: UUID | None = getattr(request.state, "device_id", None)
     if device_id is not None:
         await _assert_device_and_operator(request, db, device_id, operator_at is not None)
+    else:
+        await _load_account_role(request, db, user_id)
     return user_id
+
+
+async def _load_account_role(request: Request, db: AsyncSession, user_id: UUID) -> None:
+    """Jeton historique (sans appareil) : rôle de l'appartenance active du compte (ADR-0021).
+
+    store_members est sous RLS : contexte de la boutique du jeton (signé).
+    """
+    store_id: UUID | None = getattr(request.state, "store_id", None)
+    if store_id is None:
+        return
+    await set_store_context(db, store_id)
+    request.state.member_role = (
+        await db.execute(
+            text(
+                "SELECT role FROM store_members "
+                "WHERE user_id = :uid AND store_id = :sid AND is_active"
+            ),
+            {"uid": user_id, "sid": store_id},
+        )
+    ).scalar_one_or_none()
 
 
 async def _assert_device_and_operator(
@@ -63,6 +87,8 @@ async def _assert_device_and_operator(
     Une seule requête : l'appareil, et pour un jeton d'opérateur, son membre
     (toujours actif, même version de PIN qu'à l'ouverture : une
     réinitialisation ou un changement de PIN coupe la session aussitôt).
+    Le rôle du membre est relu ici, en base, pour les permissions (ADR-0021) :
+    un changement de rôle s'applique dès la requête suivante.
     store_devices et store_members sont sous RLS : on pose le contexte de la
     boutique du jeton (signé), comme get_tenant_db le fera pour la route.
     """
@@ -73,7 +99,7 @@ async def _assert_device_and_operator(
     row = (
         await db.execute(
             text(
-                "SELECT d.revoked_at IS NOT NULL, m.is_active, m.credential_version "
+                "SELECT d.revoked_at IS NOT NULL, m.is_active, m.credential_version, m.role "
                 "FROM store_devices d LEFT JOIN store_members m ON m.id = :mid "
                 "WHERE d.id = :did"
             ),
@@ -86,6 +112,7 @@ async def _assert_device_and_operator(
         not row[1] or row[2] != getattr(request.state, "operator_credential_version", None)
     ):
         raise OperatorSessionExpiredError
+    request.state.member_role = row[3] if row[1] else None
 
 
 async def get_current_store_id(
@@ -149,6 +176,29 @@ async def require_step_up(
     """Exige un jeton d'authentification renforcée valide (POST /auth/step-up)."""
     if not step_up_valid(request, user_id, x_step_up_token):
         raise StepUpRequiredError
+
+
+class RequirePermission:
+    """Dépendance : la route exige `permission` pour le rôle du membre (ADR-0021).
+
+    Le rôle est posé par get_current_user_id (relu en base) ; une permission
+    n'existe que dans une boutique (401 sans boutique dans le jeton). Le test
+    de couverture des routes repère cette classe dans les dépendances.
+    """
+
+    def __init__(self, permission: Permission) -> None:
+        self.permission = permission
+
+    async def __call__(
+        self, request: Request, _store_id: Annotated[UUID, Depends(get_current_store_id)]
+    ) -> None:
+        if self.permission not in permissions_for(getattr(request.state, "member_role", None)):
+            raise PermissionDeniedError(self.permission)
+
+
+def permission(p: Permission) -> Any:
+    """`dependencies=[permission(Permission.X)]` dans le décorateur d'une route."""
+    return Depends(RequirePermission(p))
 
 
 # Type aliases pour les routes

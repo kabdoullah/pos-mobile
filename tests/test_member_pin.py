@@ -15,9 +15,17 @@ from httpx import AsyncClient, Response
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 
 from app.core.config import settings
-from app.core.security import create_operator_token, decode_token, hash_pin, verify_pin
+from app.core.dependencies import step_up_valid
+from app.core.security import (
+    create_operator_token,
+    create_step_up_token,
+    decode_token,
+    hash_pin,
+    verify_pin,
+)
 from app.modules.members.pin_policy import PinWeakness, pin_weakness
 from tests.test_devices import _bearer, _code, _device, _login, _owner, _sql, _step_up
 from tests.test_session_revocation import _protected_routes
@@ -439,7 +447,7 @@ async def test_reinitialisation_reservee_au_proprietaire(
 
     assert roster == [(2,)]  # +1 à la réinitialisation
     assert own.status_code == 422
-    assert _code(by_cashier) == "OWNER_REQUIRED"
+    assert _code(by_cashier) == "PERMISSION_DENIED"
 
 
 # --- Aucun PIN ni code dans les logs -------------------------------------------------------
@@ -522,19 +530,21 @@ async def test_desactivation_coupe_la_session_aussitot(
     assert _code(r) == "OPERATOR_SESSION_EXPIRED"
 
 
-@pytest.mark.asyncio
-async def test_step_up_lie_au_membre(client: AsyncClient, db_session: AsyncSession) -> None:
-    """Le jeton de step-up du propriétaire ne sert pas au caissier qui prend l'appareil."""
-    ctx = await _owner_device(client, db_session)
-    other_device = (await _login(client, ctx["user"], _device("Autre"))).json()
-    cashier = await _cashier(db_session, ctx["store_id"])
-    code = (await _reset(client, ctx, cashier)).json()["activation_code"]
-    cashier_token = (await _activate(client, ctx, cashier, code)).json()["access_token"]
-    owner_step_up = (await _step_up(client, ctx["access_token"]))["X-Step-Up-Token"]
+def test_step_up_lie_au_membre() -> None:
+    """Le jeton de step-up du propriétaire ne sert pas au caissier qui prend l'appareil.
 
-    r = await client.post(
-        f"/api/v1/devices/{other_device['device_id']}/revoke",
-        headers={**_bearer(cashier_token), "X-Step-Up-Token": owner_step_up},
-    )
+    Testé sur la fonction : depuis la phase 5, le caissier n'atteint aucune
+    route à step-up (PERMISSION_DENIED avant), le lien au membre reste une
+    seconde barrière.
+    """
+    account, device, owner, cashier = UUID(int=1), UUID(int=2), UUID(int=3), UUID(int=4)
+    token = create_step_up_token(account, device, owner)
 
-    assert _code(r) == "STEP_UP_REQUIRED"
+    def request(member: UUID) -> Request:
+        req = Request({"type": "http", "headers": []})
+        req.state.device_id = device
+        req.state.member_id = member
+        return req
+
+    assert step_up_valid(request(owner), account, token)
+    assert not step_up_valid(request(cashier), account, token)

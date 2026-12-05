@@ -6,9 +6,10 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response, status
 
 from app.core.db import TenantDbSession
-from app.core.dependencies import CurrentStoreId, CurrentUserId
+from app.core.dependencies import CurrentStoreId, CurrentUserId, permission
 from app.core.exceptions import NotFoundError
 from app.core.pagination import CursorPage
+from app.core.permissions import Permission
 from app.modules.auth.service import UserService
 from app.modules.cash_register.service import CashSessionService
 from app.modules.sales.receipt_pdf import build_receipt_pdf
@@ -25,6 +26,7 @@ router = APIRouter()
     response_model=SaleResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Enregistrer une vente",
+    dependencies=[permission(Permission.SALES_CREATE)],
 )
 async def create_sale(
     payload: SaleCreate,
@@ -50,6 +52,7 @@ async def create_sale(
     "",
     response_model=CursorPage[SaleResponse],
     summary="Lister les ventes",
+    dependencies=[permission(Permission.SALES_VIEW_ALL)],
 )
 async def list_sales(
     db: TenantDbSession,
@@ -77,6 +80,7 @@ async def list_sales(
     "/today/summary",
     response_model=DailySalesSummary,
     summary="Résumé du jour",
+    dependencies=[permission(Permission.SALES_VIEW_ALL)],
 )
 async def get_today_summary(
     db: TenantDbSession,
@@ -90,6 +94,7 @@ async def get_today_summary(
     "/{sale_id}",
     response_model=SaleResponse,
     summary="Récupérer une vente",
+    dependencies=[permission(Permission.SALES_VIEW_ALL)],
 )
 async def get_sale(
     sale_id: UUID,
@@ -110,6 +115,7 @@ async def get_sale(
             "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}},
         },
     },
+    dependencies=[permission(Permission.SALES_VIEW_ALL)],
 )
 async def download_sale_receipt(
     sale_id: UUID,
