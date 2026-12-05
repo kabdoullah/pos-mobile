@@ -249,7 +249,7 @@ class AuthService:
         échouer la requête : le motif est renvoyé, l'app redemande le PIN.
         Contact de l'appareil (§9.3) : point de contrôle et `min_next_seq`.
         """
-        enrolled = await DeviceService(self.db).refresh(device_refresh)
+        enrolled = await DeviceService(self.db).refresh(device_refresh, seq_head, roster_version)
         user_id = await MemberService(self.db).account_of(enrolled.member_id)
         user = await self.repo.get_by_id(user_id) if user_id is not None else None
         if user is None or not user.is_active:

@@ -30,6 +30,7 @@ from app.core.exceptions import (
 from app.core.permissions import Permission
 from app.modules.activity.schemas import ActivityEvent
 from app.modules.activity.service import ActivityService
+from app.modules.attribution.service import AttributionService
 from app.modules.cash_register.service import CashSessionService
 from app.modules.devices import schemas
 from app.modules.devices.exceptions import CashSessionOpenOnDeviceError
@@ -45,6 +46,13 @@ def _hash(secret: str) -> str:
 
 def _new_secret(store_id: UUID, device_id: UUID) -> str:
     return f"{store_id}.{device_id}.{secrets.token_urlsafe(32)}"
+
+
+def _matches(presented: str, current: str, previous: str | None) -> bool:
+    """Le secret présenté est le courant ou le précédent (comparaison à temps constant)."""
+    return hmac.compare_digest(presented, current) or (
+        previous is not None and hmac.compare_digest(presented, previous)
+    )
 
 
 def _parse_secret(raw: str) -> tuple[UUID, UUID]:
@@ -123,27 +131,35 @@ class DeviceService:
 
     # --- Renouvellement ------------------------------------------------------
 
-    async def refresh(self, raw: str) -> schemas.EnrolledDevice:
+    async def refresh(
+        self, raw: str, seq_head: int | None = None, roster_version: int | None = None
+    ) -> schemas.EnrolledDevice:
         """Fait tourner le secret de l'appareil (TD-11) et renvoie le nouveau.
 
         Une révocation décidée ici (réutilisation, inactivité) est validée
         (commit) avant de lever l'erreur : la requête échoue, la révocation reste.
+        Un appareil révoqué qui présente un secret valide (courant ou précédent)
+        apprend sa révocation : point `revocation_seen` (h1, §9.4), validé aussi.
         """
         store_id, device_id = _parse_secret(raw)
         await self.repo.set_store_context(store_id)
         device = await self.repo.get_by_id(device_id, for_update=True)
         if device is None:
             raise UnauthorizedError("Invalid device refresh.")
+        presented = _hash(raw)
         if device.revoked_at is not None:
+            if _matches(presented, device.refresh_hash, device.refresh_prev_hash):
+                await self._revocation_seen(device, seq_head, roster_version)
             raise DeviceRevokedError
 
         now = datetime.now(UTC)
         if device.last_seen_at < now - timedelta(days=settings.device_inactivity_days):
             await self._revoke(device, schemas.DeviceRevokeReason.INACTIVE, None)
+            if _matches(presented, device.refresh_hash, device.refresh_prev_hash):
+                await self._revocation_seen(device, seq_head, roster_version)
             await self.db.commit()
             raise DeviceRevokedError
 
-        presented = _hash(raw)
         if not hmac.compare_digest(presented, device.refresh_hash):
             previous = device.refresh_prev_hash
             if previous is None or not hmac.compare_digest(presented, previous):
@@ -226,6 +242,14 @@ class DeviceService:
         return len(devices)
 
     # --- Interne --------------------------------------------------------------
+
+    async def _revocation_seen(
+        self, device: StoreDevice, seq_head: int | None, roster_version: int | None
+    ) -> None:
+        await AttributionService(self.db).record_revocation_seen(
+            device.store_id, device.id, seq_head, roster_version
+        )
+        await self.db.commit()
 
     async def _require_owner(self, user_id: UUID) -> Membership:
         """Appartenance du propriétaire. La route exige déjà `devices.revoke` (ADR-0021)."""

@@ -129,18 +129,11 @@ async def test_ancienne_app_plusieurs_membres_426(
 async def test_refus_de_l_auteur(client: AsyncClient, db_session: AsyncSession) -> None:
     ctx = await _owner_device(client, db_session)
     other = await _owner_device(client, db_session, "other@example.com")
-    disabled = await _member(db_session, ctx["store_id"], "cashier")
-    await db_session.execute(
-        text(
-            "UPDATE store_members SET is_active = false, disabled_at = now(), "
-            "disabled_roster_version = 2, disabled_reason = 'manual' WHERE id = :m"
-        ),
-        {"m": disabled},
-    )
+    never_signed_in = await _member(db_session, ctx["store_id"], "cashier")
     cases = {
         "device_mismatch": _author(ctx, 1, device_id=uuid4()),
         "member_not_in_store": _author(ctx, 2, member_id=other["member_id"]),
-        "member_disabled": _author(ctx, 3, member_id=disabled),
+        "author_not_seen_on_device": _author(ctx, 3, member_id=never_signed_in),
     }
 
     r = await _push(client, ctx["access_token"], *(_sale(a) for a in cases.values()))

@@ -81,3 +81,17 @@ def operation_columns(author: Author | None) -> dict[str, object]:
         "auth_level": author.auth_level.value,
         "attribution_status": author.status.value,
     }
+
+
+def classify(seq: int, h0: int, h1: int | None) -> AttributionStatus | None:
+    """Classement d'une opération face à un événement (désactivation, révocation, §9.4).
+
+    `h0` : séquence atteinte par l'appareil avant l'événement ; `h1` : séquence
+    au premier contact où l'appareil le connaissait (None : pas encore).
+    None signifie « refusée » : l'appareil savait. Aucune horloge du téléphone.
+    """
+    if seq <= h0:
+        return AttributionStatus.VERIFIED
+    if h1 is None or seq <= h1:
+        return AttributionStatus.OFFLINE_WINDOW
+    return None

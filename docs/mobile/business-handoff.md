@@ -464,9 +464,9 @@ Dans les réponses de lot, un statut **`rejected`** (désormais aussi pour les v
 - Le reçu PDF du serveur imprime le nom de l'**employé** vendeur ; pour le propriétaire, le nom du compte comme avant. Le reçu Bluetooth de l'app doit suivre la même règle (nom du membre de l'enveloppe, sauf propriétaire).
 - Caissier : `GET /sales`, `/sales/today/summary`, `/sales/{id}`, `/sales/{id}/receipt` ne portent que sur **ses ventes du jour** (une autre vente : 404). Afficher « Mes ventes du jour ».
 
-### 7. Ce qui arrive en phase 6b
+### 7. Phase 6b
 
-Classement des opérations faites hors ligne par un membre désactivé ou sur un appareil révoqué : acceptées et signalées (`offline_window`) tant que l'appareil ne savait pas, refusées ensuite. Les en-têtes de contact de la 6a en sont la base : les envoyer dès maintenant.
+Voir la section « Phase 6b » ci-dessous.
 
 ### Recette suggérée (phase 6a)
 
@@ -476,3 +476,61 @@ Classement des opérations faites hors ligne par un membre désactivé ou sur un
 4. File envoyée avec le jeton d'appareil : un retour fait par le gérant est `created` ; un retour au nom d'un caissier est `rejected`, `permission_denied`, visible dans « Opérations refusées ».
 5. Effacer les données locales puis se reconnecter : `next_seq` repart de `min_next_seq`.
 6. Caissier : l'historique n'affiche que ses ventes du jour.
+
+## Phase 6b — Opérations hors ligne d'un membre désactivé ou d'un appareil révoqué
+
+### Principe
+
+Le serveur classe chaque opération par son `device_seq`, comparé aux en-têtes de contact (`X-Device-Seq-Head`, `X-Roster-Version`) qu'il a reçus de l'appareil. **L'horloge du téléphone n'intervient jamais.** Ces en-têtes doivent donc être envoyés à **chaque** contact, refresh compris.
+
+| L'opération a été créée… | Résultat |
+|---|---|
+| avant la désactivation / révocation | `created`, `verified` |
+| après, mais avant que l'appareil le sache | `created`, `attribution_status: offline_window` (acceptée, signalée au propriétaire) |
+| après que l'appareil l'a su | `rejected` (`member_disabled` ou `author_device_revoked`), journalisée comme anomalie |
+
+Conséquence pour l'app : dès que le delta des membres (phase 7) indique qu'un membre est désactivé, **ne plus créer aucune opération à son nom** (effacer son vérificateur de PIN, terminer sa session). Les opérations déjà en file partent normalement.
+
+### 1. Nouveaux codes de refus
+
+| `error_code` (lot) / code (403) | Cause | Action app |
+|---|---|---|
+| `author_not_seen_on_device` / `AUTHOR_NOT_SEEN_ON_DEVICE` | l'auteur n'a jamais ouvert de session **en ligne** sur cette installation (`/auth/operator` ou `/auth/activate`) | ne doit pas arriver : le vérificateur local n'existe qu'après une vérification en ligne ; placer dans « Opérations refusées » |
+| `member_disabled` / `MEMBER_DISABLED` | membre désactivé et l'appareil le savait | « Opérations refusées » |
+| `author_device_revoked` / `AUTHOR_DEVICE_REVOKED` | récupération de la file d'un appareil révoqué : opération créée après qu'il a appris sa révocation | « Opérations refusées » |
+
+Le propriétaire qui a enregistré l'appareil est toujours accepté comme auteur. Un membre activé sur la tablette A doit ouvrir une session en ligne sur B avant d'y travailler hors ligne (c'est déjà le cas : pas de vérificateur local sans vérification en ligne).
+
+### 2. Appareil révoqué
+
+- `POST /auth/device/refresh` renvoie 401 `DEVICE_REVOKED` : **envoyer quand même** `X-Device-Seq-Head` et `X-Roster-Version` sur cette requête, c'est elle qui fixe la limite des opérations acceptées.
+- Afficher « Appareil révoqué », bloquer toute nouvelle opération, **conserver la file**.
+- Récupération : le propriétaire se reconnecte (mot de passe) sur la **même installation** (même `installation_id`) ; l'app pousse l'ancienne file **telle quelle** (l'`author.device_id` reste l'ancien enregistrement) avec le nouveau jeton. Ne pas renuméroter `device_seq`.
+
+### 3. Écran « Opérations à vérifier » (propriétaire, gérant)
+
+`GET /operations/to-review?limit=50&cursor=…` (permission `activity.view` ; caissier : 403 `PERMISSION_DENIED`) :
+
+```json
+{
+  "items": [
+    {"kind": "sale", "id": "…", "member_id": "…", "device_id": "…", "device_seq": 118,
+     "created_at": "2026-12-05T09:12:00Z", "amount": "1500.00", "received_at": "2026-12-05T10:40:03Z"}
+  ],
+  "next_cursor": "…",
+  "has_more": true
+}
+```
+
+- `kind` : `sale`, `return`, `cash_movement`, `cash_open`, `cash_close` (pour les deux derniers, `id` est la session de caisse).
+- Tri : heure **serveur** de réception, du plus récent au plus ancien. `created_at` (horloge du téléphone) est informatif.
+- `amount` : chaîne décimale (`Decimal.parse`), montant de la vente, du remboursement, du mouvement, du fond d'ouverture ou du montant compté.
+- Le détail s'ouvre avec les routes existantes (`GET /sales/{id}`, caisse…), où `attribution_status` vaut `offline_window`.
+
+### Recette suggérée (phase 6b)
+
+1. Caissier activé sur la tablette, ventes hors ligne ; le propriétaire le désactive (phase 7, ou en base sur le staging) ; la tablette revient en ligne **sans** avoir appliqué le delta : les ventes passent en `offline_window` et apparaissent dans « Opérations à vérifier ».
+2. Après application du delta, une vente forcée au nom du caissier est `rejected`, `member_disabled`.
+3. Appareil révoqué hors ligne avec des ventes en file : le refresh renvoie 401 ; reconnexion du propriétaire sur la même installation, la file passe (`offline_window` pour les ventes d'après la révocation).
+4. Un caissier activé sur A, vente en son nom envoyée depuis B : `author_not_seen_on_device`.
+5. Changer l'heure du téléphone (avance ou recul) : même classement.

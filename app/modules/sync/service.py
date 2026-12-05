@@ -15,6 +15,7 @@ from app.core.exceptions import (
     UpgradeRequiredError,
 )
 from app.core.pagination import decode_cursor, encode_cursor
+from app.modules.attribution.service import AttributionService
 from app.modules.cash_register.service import CashSessionService
 from app.modules.catalog.models import Category, Product
 from app.modules.catalog.repository import CategoryRepository, ProductRepository
@@ -96,6 +97,13 @@ class SyncService:
         self.subscriptions = SubscriptionService(db)
         self.cash_session_service = CashSessionService(db)
 
+    async def _record_anomaly(
+        self, store_id: UUID, exc: AttributionRejectedError | PermissionDeniedError
+    ) -> None:
+        """Hors du savepoint annulé : l'anomalie reste dans le journal (§9.4, s > h1)."""
+        if isinstance(exc, AttributionRejectedError):
+            await AttributionService(self.db).record_anomaly(store_id, exc)
+
     async def _cash_session_missing(self, cash_session_id: UUID | None) -> bool:
         """True si l'opération cite une session de caisse invisible pour la boutique."""
         return cash_session_id is not None and not await self.cash_session_service.exists(
@@ -139,6 +147,7 @@ class SyncService:
                 raise
             except (AttributionRejectedError, PermissionDeniedError) as exc:
                 logger.info("sale_sync_rejected", sale_id=str(sale_payload.id), code=exc.code)
+                await self._record_anomaly(store_id, exc)
                 results.append(
                     SaleSyncResult(
                         id=sale_payload.id,
@@ -210,6 +219,7 @@ class SyncService:
                 raise
             except (AttributionRejectedError, PermissionDeniedError) as exc:
                 logger.info("return_sync_rejected", return_id=str(return_payload.id), code=exc.code)
+                await self._record_anomaly(store_id, exc)
                 results.append(
                     ReturnSyncResult(
                         id=return_payload.id,
