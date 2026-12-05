@@ -5,8 +5,9 @@ from uuid import UUID
 from fastapi import APIRouter, Query, status
 
 from app.core.db import TenantDbSession
-from app.core.dependencies import CurrentStoreId, CurrentUserId
+from app.core.dependencies import CurrentStoreId, CurrentUserId, permission
 from app.core.pagination import CursorPage
+from app.core.permissions import Permission
 from app.modules.inventory.schemas import ManualStockAdjustmentCreate, StockMovementResponse
 from app.modules.inventory.service import InventoryService
 
@@ -18,6 +19,7 @@ router = APIRouter()
     response_model=StockMovementResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Ajustement manuel du stock",
+    dependencies=[permission(Permission.STOCK_ADJUST)],
 )
 async def create_manual_adjustment(
     payload: ManualStockAdjustmentCreate,
@@ -40,6 +42,7 @@ async def create_manual_adjustment(
     "/movements",
     response_model=CursorPage[StockMovementResponse],
     summary="Historique des mouvements de stock",
+    dependencies=[permission(Permission.STOCK_ADJUST)],
 )
 async def list_movements(
     db: TenantDbSession,

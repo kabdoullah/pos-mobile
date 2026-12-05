@@ -1,15 +1,6 @@
 """Exceptions métier du module devices."""
 
-from app.core.exceptions import ConflictError, ForbiddenError
-
-
-class OwnerRequiredError(ForbiddenError):
-    """Seul le propriétaire gère les appareils (DM-7)."""
-
-    code = "OWNER_REQUIRED"
-
-    def __init__(self) -> None:
-        super().__init__("Only the store owner can manage devices.")
+from app.core.exceptions import ConflictError
 
 
 class CashSessionOpenOnDeviceError(ConflictError):

@@ -15,9 +15,11 @@ from app.core.dependencies import (
     CurrentStoreId,
     CurrentUserId,
     StepUp,
+    permission,
     step_up_valid,
 )
 from app.core.exceptions import ValidationError
+from app.core.permissions import Permission
 from app.modules.members import schemas
 from app.modules.members.service import PinService
 
@@ -52,7 +54,7 @@ async def initialize_owner_pin(
 ) -> schemas.OperatorTokenResponse:
     """Propriétaire, X-Step-Up-Token : définit le premier PIN à 6 chiffres (une seule fois).
 
-    409 PIN_ALREADY_SET si un PIN existe, 422 PIN_TOO_WEAK, 403 OWNER_REQUIRED.
+    409 PIN_ALREADY_SET si un PIN existe, 422 PIN_TOO_WEAK, 403 PERMISSION_DENIED (employé).
     """
     return await PinService(db).initialize_owner_pin(
         user_id, store_id, _enrolled(device_id), member_id, payload.pin
@@ -92,6 +94,7 @@ async def change_my_pin(
     "/{target_id}/pin/reset",
     response_model=schemas.ActivationCodeResponse,
     summary="Réinitialiser le PIN d'un employé",
+    dependencies=[permission(Permission.MEMBERS_MANAGE)],
 )
 async def reset_member_pin(
     target_id: UUID,

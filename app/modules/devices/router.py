@@ -6,8 +6,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, status
 
 from app.core.db import DbSession, TenantDbSession
-from app.core.dependencies import CurrentDeviceId, CurrentUserId, StepUp
+from app.core.dependencies import CurrentDeviceId, CurrentUserId, StepUp, permission
 from app.core.email import EmailService, get_email_service
+from app.core.permissions import Permission
 from app.modules.auth.schemas import TokenResponse
 from app.modules.auth.service import AuthService
 from app.modules.devices import schemas
@@ -40,13 +41,14 @@ async def enroll_with_legacy_refresh(
     "",
     response_model=list[schemas.DeviceResponse],
     summary="Appareils de la boutique",
+    dependencies=[permission(Permission.DEVICES_REVOKE)],
 )
 async def list_devices(
     db: TenantDbSession, user_id: CurrentUserId, device_id: CurrentDeviceId
 ) -> list[schemas.DeviceResponse]:
     """Appareils actifs puis révoqués ; `is_current` marque l'appareil appelant.
 
-    Propriétaire uniquement (403 OWNER_REQUIRED).
+    Propriétaire uniquement (403 PERMISSION_DENIED, `devices.revoke`).
     """
     return await DeviceService(db).list_for_owner(user_id, device_id)
 
@@ -55,6 +57,7 @@ async def list_devices(
     "/me/unenroll",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Retirer cet appareil",
+    dependencies=[permission(Permission.DEVICES_ENROLL)],
 )
 async def unenroll_current_device(
     db: TenantDbSession, user_id: CurrentUserId, device_id: CurrentDeviceId
@@ -71,6 +74,7 @@ async def unenroll_current_device(
     "/{device_id}/revoke",
     response_model=schemas.DeviceResponse,
     summary="Révoquer un appareil",
+    dependencies=[permission(Permission.DEVICES_REVOKE)],
 )
 async def revoke_device(
     device_id: UUID,

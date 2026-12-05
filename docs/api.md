@@ -47,7 +47,7 @@ Le token est obtenu via `POST /api/v1/auth/login`. Sa durée de vie est de 1 heu
 | 204 | No Content | DELETE réussi |
 | 400 | Bad Request | Payload invalide (validation Pydantic) |
 | 401 | Unauthorized | JWT manquant, invalide ou expiré |
-| 403 | Forbidden | JWT valide mais pas les droits |
+| 403 | Forbidden | JWT valide mais pas les droits (`PERMISSION_DENIED` : rôle du membre, ADR-0021) |
 | 404 | Not Found | Ressource inexistante ou hors tenant |
 | 409 | Conflict | Conflit de sync (état serveur plus récent) |
 | 422 | Unprocessable Entity | Payload syntaxiquement valide mais sémantiquement faux |
@@ -142,13 +142,17 @@ POST   /api/v1/devices/me/unenroll       Retirer l'appareil appelant (409 si cai
 ### PIN des membres (ADR-0020)
 
 ```
-GET    /api/v1/members/me                     Mon profil de membre (pin_set, credential_version)
+GET    /api/v1/members/me                     Mon profil de membre (pin_set, credential_version, permissions)
 POST   /api/v1/members/me/pin/initialize      Premier PIN du propriétaire (X-Step-Up-Token, une fois)
 PUT    /api/v1/members/me/pin                 Changer mon PIN (PIN actuel, ou X-Step-Up-Token pour le propriétaire)
 POST   /api/v1/members/{id}/pin/reset         Code d'activation pour un employé (propriétaire + X-Step-Up-Token)
 ```
 
 Contrat détaillé côté app : `docs/mobile/business-handoff.md`.
+
+### Permissions (ADR-0021)
+
+Chaque route métier déclare une permission (`app/core/permissions.py`), accordée selon le rôle du membre relu en base : `owner` (toutes), `manager` (sans gestion des membres, des appareils, des paramètres, de l'abonnement ni du compte), `cashier` (`catalog.view`, `sales.create`, `cash.open`, `cash.close`, `store.view`). Refus : 403 `PERMISSION_DENIED`. Routes exemptées : authentification, `/members/me*`, `POST /stores`, `POST /devices/enroll`, routes publiques.
 
 ### Profil
 

@@ -93,6 +93,21 @@ class StepUpRequiredError(ForbiddenError):
         super().__init__("Step-up authentication required.")
 
 
+class PermissionDeniedError(ForbiddenError):
+    """Le rôle du membre n'accorde pas cette action (ADR-0021).
+
+    L'app recharge alors le profil du membre (`GET /members/me`) : ses
+    permissions ont pu changer depuis le dernier chargement.
+    """
+
+    code = "PERMISSION_DENIED"
+
+    def __init__(self, permission: str) -> None:
+        super().__init__(
+            "You do not have permission to do this.", details={"permission": permission}
+        )
+
+
 class OperatorSessionExpiredError(UnauthorizedError):
     """Session d'opérateur au-delà de sa durée maximale (12 h, TD-8) : ressaisir le PIN."""
 

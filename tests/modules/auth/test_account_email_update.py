@@ -13,7 +13,7 @@ from app.core.security import hash_password
 from app.modules.auth.models import User
 from app.modules.auth.service import AuthService
 from app.modules.stores.models import Store
-from tests.factories import FakeEmailSender, auth_headers
+from tests.factories import FakeEmailSender, add_owner_member, auth_headers
 
 _PASSWORD = "secret123"
 _phones = count(1)
@@ -142,6 +142,7 @@ async def test_put_me_email_lowercases_and_returns_profile(
     store = Store(owner_id=user.id, name="Boutique")
     db_session.add(store)
     await db_session.flush()
+    await add_owner_member(db_session, store)
 
     resp = await client.put(
         "/api/v1/users/me/email",

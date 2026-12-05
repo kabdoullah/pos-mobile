@@ -73,6 +73,14 @@ Map these `code` + `detail` combinations to French UI messages on the frontend.
 
 ---
 
+### Permissions (toutes les routes métier, ADR-0021)
+
+| Error | Code | Field | Notes |
+|-------|------|-------|-------|
+| `You do not have permission to do this.` | `PERMISSION_DENIED` | — | 403, `details.permission` (e.g. `sales.view_all`). The member's role does not grant it. Reload `GET /members/me` (permissions may have changed); never log out |
+
+---
+
 ### PIN et sessions d'opérateur (`/api/v1/auth/operator`, `/auth/activate`, `/members/*`, ADR-0020)
 
 | Error | Code | Field | Notes |
@@ -84,7 +92,6 @@ Map these `code` + `detail` combinations to French UI messages on the frontend.
 | `PIN already set.` | `PIN_ALREADY_SET` | — | 409, `POST /members/me/pin/initialize` |
 | `PIN too weak.` | `PIN_TOO_WEAK` | `pin` | 422, `details.reason`: `repeated`, `sequence`, `pattern`, `common`, `predictable_date` |
 | `Invalid or expired activation code.` | `ACTIVATION_INVALID` | — | 403. Wrong, expired, used, or erased after 5 failures |
-| `Only the store owner can do this.` | `OWNER_REQUIRED` | — | 403 |
 | `Operator session expired. Enter the PIN again.` | `OPERATOR_SESSION_EXPIRED` | — | 401 on any protected route, 12 h after the PIN. Do not refresh: ask the PIN |
 
 ---
@@ -93,7 +100,6 @@ Map these `code` + `detail` combinations to French UI messages on the frontend.
 
 | Error | Code | Field | Notes |
 |-------|------|-------|-------|
-| `Only the store owner can manage devices.` | `OWNER_REQUIRED` | — | 403 |
 | `Close the cash session open on this device first.` | `CASH_SESSION_OPEN` | — | 409, `POST /devices/me/unenroll` |
 | `This request does not come from an enrolled device.` | `VALIDATION_ERROR` | — | 422, `POST /devices/me/unenroll` with a legacy token |
 | `Device not found.` | `NOT_FOUND` | — | 404, `POST /devices/{id}/revoke` |

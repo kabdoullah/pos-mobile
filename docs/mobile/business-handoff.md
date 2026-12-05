@@ -2,7 +2,7 @@
 
 Ce document décrit, phase par phase, ce que le backend de la formule Business change pour l'app (`pos-mobile-app`). Il est mis à jour à chaque phase livrée.
 
-Références : ADR-0019 (`docs/adr/0019-membres-appareils-operateurs.md`), ADR-0020 (`docs/adr/0020-pin-des-membres.md`), codes d'erreur (`docs/error-mapping.md`), Swagger (`/docs`).
+Références : ADR-0019 (`docs/adr/0019-membres-appareils-operateurs.md`), ADR-0020 (`docs/adr/0020-pin-des-membres.md`), ADR-0021 (`docs/adr/0021-roles-et-permissions.md`), codes d'erreur (`docs/error-mapping.md`), Swagger (`/docs`).
 
 **Ordre de déploiement :** le backend d'une phase est en production avant la version de l'app qui s'en sert. Toutes les phases restent compatibles avec l'app actuelle (1.4.x) : rien n'est obligatoire tant que `LEGACY_REFRESH_UNTIL` n'est pas fixé (voir la phase 3).
 
@@ -12,6 +12,7 @@ Références : ADR-0019 (`docs/adr/0019-membres-appareils-operateurs.md`), ADR-0
 | 2 — Membres de la boutique | livré | Rien |
 | 3 — Appareils enregistrés | livré | Enregistrement, secret rotatif, `DEVICE_REVOKED`, écran « Appareils », step-up |
 | 4 — PIN par membre, sessions d'opérateur | livré | PIN à 6 chiffres vérifié par le serveur, vérificateur local par membre, migration du PIN du propriétaire, session de 12 h au plus |
+| 5 — Rôles et permissions | livré | Afficher l'interface selon `member.permissions` ; `403 PERMISSION_DENIED` → recharger le profil |
 
 ---
 
@@ -154,7 +155,7 @@ Le serveur accepte l'ancien refresh (`/auth/refresh` et `/devices/enroll`) jusqu
 - `is_current` : l'appareil qui fait la requête (« Cet appareil »).
 - `revoke_reason` : `owner_revoked` (révoqué par vous), `refresh_reuse` (révoqué par sécurité), `password_reset` (mot de passe réinitialisé), `unenrolled` (retiré depuis l'appareil), `replaced` (reconnecté), `inactive` (inutilisé depuis 60 jours).
 - `last_seen_at` : dernier renouvellement (précision ~15 min).
-- `403 OWNER_REQUIRED` hors propriétaire.
+- `403 PERMISSION_DENIED` hors propriétaire (phase 5).
 
 ### 7. Révoquer un appareil : authentification renforcée (step-up)
 
@@ -320,3 +321,71 @@ Le serveur fait autorité (son horloge décide de « l'année en cours »). Cons
 4. 5 PIN faux en ligne → compte à rebours de 30 s ; 10 → bloqué ; mot de passe → nouveau PIN.
 5. Laisser une session ouverte plus de 12 h → retour à la saisie du PIN, même en avançant ou reculant l'heure du téléphone.
 6. Changer le PIN sur l'appareil A → sur B, l'ancien PIN n'ouvre plus de session en ligne.
+
+---
+
+## Phase 5 — Rôles et permissions
+
+### Principe
+
+Chaque route métier exige une **permission**, accordée par le **rôle** du membre (`owner`, `manager`, `cashier`). Le serveur relit le rôle en base à chaque requête. Le propriétaire a toutes les permissions : **rien ne change pour lui**.
+
+L'app ne contient **aucune matrice** rôle → permissions, seulement les clés : elle affiche ou masque selon la liste reçue.
+
+### 1. Liste des permissions du membre
+
+`member.permissions` (liste de clés triée) est renvoyé par :
+
+- `GET /api/v1/members/me` ;
+- les réponses qui ouvrent ou renouvellent une session d'opérateur (`POST /auth/operator`, `POST /auth/activate`, `POST /members/me/pin/initialize`, `PUT /members/me/pin`, et `operator.member` de `/auth/device/refresh`).
+
+```json
+{ "id": "…", "display_name": "Koffi", "role": "cashier", "credential_version": 2, "pin_set": true,
+  "permissions": ["cash.close", "cash.open", "catalog.view", "sales.create", "store.view"] }
+```
+
+La garder en cache avec le profil (hors ligne, l'app applique la dernière liste connue ; le serveur fait autorité à la synchronisation).
+
+### 2. Clés et écrans concernés
+
+| Clé | Écran ou action |
+|---|---|
+| `catalog.view` | catalogue, recherche, code-barres |
+| `catalog.edit` | créer, modifier, supprimer un produit ou une catégorie, import |
+| `sales.create` | encaisser |
+| `sales.view_all` | historique des ventes, détail, réimpression du reçu, résumé du jour |
+| `returns.create` | retours |
+| `cash.open`, `cash.close` | ouvrir, fermer la caisse |
+| `cash.movement` | entrées et sorties d'espèces |
+| `cash.view` | historique des sessions de caisse |
+| `stock.adjust` | inventaire |
+| `store.view` | infos de la boutique, logo, formule en cours |
+| `store.settings` | modifier la boutique, le logo, les reçus |
+| `subscription.manage` | changer de formule, demandes, historique |
+| `members.manage` | employés (réinitialiser un PIN, codes d'activation) |
+| `devices.enroll`, `devices.revoke` | écran « Appareils », retirer cet appareil |
+| `account.manage` | profil du compte, e-mail |
+| `store.delete` | supprimer le compte |
+
+Le caissier n'a pas encore accès à ses propres ventes ni à sa session de caisse passée : ce sera la phase 6. En attendant, masquer l'historique pour lui.
+
+### 3. `403 PERMISSION_DENIED`
+
+```json
+{ "detail": "You do not have permission to do this.", "code": "PERMISSION_DENIED", "field": null,
+  "details": { "permission": "sales.view_all" } }
+```
+
+- Message : « Vous n'avez pas accès à cette action. »
+- Recharger `GET /members/me` (le rôle a pu changer) et rafraîchir l'interface. **Ne pas déconnecter**, ne pas rafraîchir le jeton.
+- Remplace `OWNER_REQUIRED` (appareils, réinitialisation de PIN).
+
+### 4. Ancien jeton (app 1.x)
+
+Inchangé : un ancien jeton est celui du propriétaire, il a toutes les permissions.
+
+### Recette suggérée (phase 5)
+
+1. Propriétaire : tous les écrans restent accessibles.
+2. Gérant et caissier (après la phase 7, ou créés en base sur le staging) : les écrans sans permission sont masqués ; un appel forcé reçoit `403 PERMISSION_DENIED` sans déconnexion.
+3. Changer le rôle d'un membre côté serveur : au `403` suivant, l'app recharge le profil et met l'interface à jour.

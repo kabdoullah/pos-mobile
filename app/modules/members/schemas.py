@@ -7,15 +7,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.permissions import Permission, Role
 from app.modules.members.pin_policy import PIN_PATTERN
 
-
-class MemberRole(StrEnum):
-    """Rôle d'un membre dans sa boutique (type PostgreSQL member_role)."""
-
-    OWNER = "owner"
-    MANAGER = "manager"
-    CASHIER = "cashier"
+# Rôle d'un membre (type PostgreSQL member_role) : défini avec la matrice des
+# permissions, dans core (ADR-0021).
+MemberRole = Role
 
 
 class MemberDisabledReason(StrEnum):
@@ -62,6 +59,8 @@ class MemberProfile(BaseModel):
     # Version du PIN : l'app efface son vérificateur local s'il est plus ancien.
     credential_version: int
     pin_set: bool
+    # Clés accordées par le rôle (ADR-0021) : l'app masque le reste, sans matrice locale.
+    permissions: list[Permission]
 
 
 class OperatorLoginRequest(BaseModel):

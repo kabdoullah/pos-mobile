@@ -18,7 +18,7 @@ Contraintes :
 
 ## Décision
 
-- Endpoint `DELETE /api/v1/users/me`, corps `{ "password": "…" }`. Le mot de passe est revérifié ; s'il est faux : **403** (pas 401, qui déclencherait le rafraîchissement du token côté app). Réponse 204.
+- Endpoint `DELETE /api/v1/users/me`, corps `{ "password": "…" }`. Le mot de passe est revérifié ; s'il est faux : **403** (pas 401, qui déclencherait le rafraîchissement du token côté app). Réponse 204. Réservé au propriétaire (permission `store.delete`, ADR-0021) : un employé, dont le jeton porte le compte du propriétaire, reçoit 403 `PERMISSION_DENIED`.
 - Suppression **définitive** et immédiate : boutique et toutes ses données (images et logo compris), puis l'utilisateur. Aucune anonymisation, aucune période de grâce.
 - Fonction SQL `purge_store(p_store_id)` (SECURITY INVOKER, donc soumise à RLS) : pose `app.purging_store_id` pour la transaction puis supprime les tables dans l'ordre des clés étrangères. Depuis ADR-0019, elle supprime aussi les membres de la boutique (`store_members`, protégés hors purge par le même mécanisme).
 - Les fonctions d'immuabilité laissent passer **uniquement** un `DELETE` dont la ligne appartient à la boutique en cours de purge (`OLD.store_id = app.purging_store_id`). `UPDATE` reste toujours interdit, et un `DELETE` hors purge lève toujours l'exception.

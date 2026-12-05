@@ -113,7 +113,9 @@ async def test_sans_appartenance_active_pas_de_boutique(
 
     response = await client.get("/api/v1/stores/me", headers=auth_headers(user.id, store.id))
 
-    assert response.status_code == 404
+    # Sans appartenance active, aucun rôle donc aucune permission (ADR-0021).
+    assert response.status_code == 403
+    assert response.json()["code"] == "PERMISSION_DENIED"
 
 
 # --- Fonction active_membership_for_user ------------------------------------------

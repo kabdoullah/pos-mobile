@@ -61,12 +61,3 @@ class ActivationInvalidError(ForbiddenError):
 
     def __init__(self) -> None:
         super().__init__("Invalid or expired activation code.")
-
-
-class OwnerRequiredError(ForbiddenError):
-    """Action réservée au propriétaire de la boutique (DM-7)."""
-
-    code = "OWNER_REQUIRED"
-
-    def __init__(self) -> None:
-        super().__init__("Only the store owner can do this.")

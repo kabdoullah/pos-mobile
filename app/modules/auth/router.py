@@ -6,13 +6,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request, status
 
 from app.core.db import DbSession, TenantDbSession
-from app.core.dependencies import CurrentDeviceId, CurrentStoreId, CurrentUserId
+from app.core.dependencies import CurrentDeviceId, CurrentStoreId, CurrentUserId, permission
 from app.core.email import EmailService, get_email_service
 from app.core.exceptions import (
     DeviceEnrollmentForbiddenError,
     StoreSuspendedError,
     ValidationError,
 )
+from app.core.permissions import Permission
 from app.core.rate_limit import client_ip, rate_limiter
 from app.modules.auth import schemas
 from app.modules.auth.service import AuthService, UserService, normalize_login_phone
@@ -305,7 +306,12 @@ async def resend_verification(
 # ---------------------------------------------------------------------------
 
 
-@users_router.get("/me", response_model=schemas.UserMeResponse, summary="Mon profil")
+@users_router.get(
+    "/me",
+    response_model=schemas.UserMeResponse,
+    summary="Mon profil",
+    dependencies=[permission(Permission.ACCOUNT_MANAGE)],
+)
 async def get_me(db: TenantDbSession, user_id: CurrentUserId) -> schemas.UserMeResponse:
     """Profil de l'utilisateur connecté."""
     user = await UserService(db).get_me(user_id)
@@ -313,7 +319,10 @@ async def get_me(db: TenantDbSession, user_id: CurrentUserId) -> schemas.UserMeR
 
 
 @users_router.patch(
-    "/me", response_model=schemas.UserMeResponse, summary="Mettre à jour mon profil"
+    "/me",
+    response_model=schemas.UserMeResponse,
+    summary="Mettre à jour mon profil",
+    dependencies=[permission(Permission.ACCOUNT_MANAGE)],
 )
 async def update_me(
     payload: schemas.UserMeUpdate, db: TenantDbSession, user_id: CurrentUserId
@@ -324,7 +333,10 @@ async def update_me(
 
 
 @users_router.put(
-    "/me/email", response_model=schemas.UserMeResponse, summary="Ajouter ou corriger mon email"
+    "/me/email",
+    response_model=schemas.UserMeResponse,
+    summary="Ajouter ou corriger mon email",
+    dependencies=[permission(Permission.ACCOUNT_MANAGE)],
 )
 async def update_my_email(
     payload: schemas.UpdateEmailRequest,
@@ -344,7 +356,12 @@ async def update_my_email(
     return schemas.UserMeResponse.model_validate(user)
 
 
-@users_router.delete("/me", status_code=status.HTTP_204_NO_CONTENT, summary="Supprimer mon compte")
+@users_router.delete(
+    "/me",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Supprimer mon compte",
+    dependencies=[permission(Permission.STORE_DELETE)],
+)
 async def delete_me(
     payload: schemas.DeleteAccountRequest, db: TenantDbSession, user_id: CurrentUserId
 ) -> None:

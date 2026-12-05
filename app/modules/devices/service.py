@@ -23,17 +23,16 @@ from app.core.exceptions import (
     DeviceEnrollmentForbiddenError,
     DeviceRevokedError,
     NotFoundError,
+    PermissionDeniedError,
     UnauthorizedError,
     ValidationError,
 )
+from app.core.permissions import Permission
 from app.modules.activity.schemas import ActivityEvent
 from app.modules.activity.service import ActivityService
 from app.modules.cash_register.service import CashSessionService
 from app.modules.devices import schemas
-from app.modules.devices.exceptions import (
-    CashSessionOpenOnDeviceError,
-    OwnerRequiredError,
-)
+from app.modules.devices.exceptions import CashSessionOpenOnDeviceError
 from app.modules.devices.models import StoreDevice
 from app.modules.devices.repository import DeviceRepository
 from app.modules.members.schemas import MemberRole, Membership
@@ -229,9 +228,10 @@ class DeviceService:
     # --- Interne --------------------------------------------------------------
 
     async def _require_owner(self, user_id: UUID) -> Membership:
+        """Appartenance du propriétaire. La route exige déjà `devices.revoke` (ADR-0021)."""
         membership = await self.members.active_membership(user_id)
         if membership is None or membership.role is not MemberRole.OWNER:
-            raise OwnerRequiredError
+            raise PermissionDeniedError(Permission.DEVICES_REVOKE)
         await self.repo.set_store_context(membership.store_id)
         return membership
 

@@ -16,6 +16,7 @@ from app.core.security import create_access_token
 from app.modules.auth.models import User
 from app.modules.catalog.models import Category, Product
 from app.modules.stores.models import Store
+from tests.factories import add_owner_member
 
 _DUMMY_HASH = "$argon2id$v=19$m=65536,t=3,p=4$dGVzdA$dGVzdGhhc2g"
 
@@ -34,6 +35,7 @@ async def _store(db: AsyncSession, email: str) -> tuple[User, Store]:
     store = Store(owner_id=user.id, name=f"Boutique {email}")
     db.add(store)
     await db.flush()
+    await add_owner_member(db, store)
     await db.commit()
     return user, store
 
