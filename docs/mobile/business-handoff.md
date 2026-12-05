@@ -320,4 +320,3 @@ Le serveur fait autorité (son horloge décide de « l'année en cours »). Cons
 4. 5 PIN faux en ligne → compte à rebours de 30 s ; 10 → bloqué ; mot de passe → nouveau PIN.
 5. Laisser une session ouverte plus de 12 h → retour à la saisie du PIN, même en avançant ou reculant l'heure du téléphone.
 6. Changer le PIN sur l'appareil A → sur B, l'ancien PIN n'ouvre plus de session en ligne.
-
