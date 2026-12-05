@@ -36,6 +36,17 @@ async def _create_user(db: AsyncSession, email: str) -> User:
     return user
 
 
+async def _db_since(db: AsyncSession) -> str:
+    """`since` deux secondes avant l'horloge de la base.
+
+    `updated_at` et `synced_at` valent `now()`, l'heure du début de la
+    transaction de test : comparer à l'horloge Python rend le test instable
+    quand la préparation dépasse 2 s.
+    """
+    since = (await db.execute(text("SELECT now() - interval '2 seconds'"))).scalar_one()
+    return str(since.isoformat())
+
+
 async def _create_store(db: AsyncSession, owner_id: UUID, name: str = "Ma boutique") -> Store:
     store = Store(owner_id=owner_id, name=name)
     db.add(store)
@@ -646,7 +657,7 @@ async def test_sync_changes_product_recently_modified(
     store = await _create_store(db_session, user.id)
     await db_session.commit()
 
-    since = (datetime.now(UTC) - timedelta(seconds=2)).isoformat()
+    since = await _db_since(db_session)
     product = await _create_product(db_session, store.id, name="Produit récent")
 
     response = await client.get(
@@ -669,7 +680,7 @@ async def test_sync_changes_sale_recently_synced(
     store = await _create_store(db_session, user.id)
     await db_session.commit()
 
-    since = (datetime.now(UTC) - timedelta(seconds=2)).isoformat()
+    since = await _db_since(db_session)
     headers = _headers(user.id, store.id)
     sale_id = uuid4()
     await client.post(
@@ -700,7 +711,7 @@ async def test_sync_changes_includes_soft_deleted(
     await db_session.commit()
 
     headers = _headers(user.id, store.id)
-    since = (datetime.now(UTC) - timedelta(seconds=2)).isoformat()
+    since = await _db_since(db_session)
 
     # Soft-delete via l'endpoint sync (client plus récent)
     await client.put(
