@@ -12,13 +12,19 @@ from app.core.db import get_db, set_store_context
 from app.core.exceptions import (
     DeviceRevokedError,
     OperatorSessionExpiredError,
+    OperatorSessionRequiredError,
     PermissionDeniedError,
     StepUpRequiredError,
     UnauthorizedError,
     ValidationError,
 )
-from app.core.permissions import Permission, permissions_for
-from app.core.security import decode_token, operator_session_expired, session_revoked
+from app.core.permissions import DEVICE_ONLY_PERMISSIONS, Permission, permissions_for
+from app.core.security import (
+    PASSWORD_AUTH_LEVEL,
+    decode_token,
+    operator_session_expired,
+    session_revoked,
+)
 
 
 async def get_current_user_id(
@@ -103,7 +109,8 @@ async def _assert_device_and_operator(
     row = (
         await db.execute(
             text(
-                "SELECT d.revoked_at IS NOT NULL, m.is_active, m.credential_version, m.role "
+                "SELECT d.revoked_at IS NOT NULL, m.is_active, m.credential_version, m.role, "
+                "EXISTS (SELECT 1 FROM store_members e WHERE e.is_active AND e.role <> 'owner') "
                 "FROM store_devices d LEFT JOIN store_members m ON m.id = :mid "
                 "WHERE d.id = :did"
             ),
@@ -116,6 +123,11 @@ async def _assert_device_and_operator(
         not row[1] or row[2] != getattr(request.state, "operator_credential_version", None)
     ):
         raise OperatorSessionExpiredError
+    if not operator and row[4] and request.state.token_auth_level != PASSWORD_AUTH_LEVEL:
+        # Jeton d'appareil seul, boutique avec employés : pas les droits du
+        # propriétaire qui a enregistré l'appareil (phase 7b, §7.3).
+        request.state.device_only = True
+        return
     if row[1]:
         request.state.member_role = row[3]
         await _set_actor(request, db, request.state.member_id)
@@ -223,6 +235,10 @@ class RequirePermission:
     async def __call__(
         self, request: Request, _store_id: Annotated[UUID, Depends(get_current_store_id)]
     ) -> None:
+        if getattr(request.state, "device_only", False):
+            if self.permission not in DEVICE_ONLY_PERMISSIONS:
+                raise OperatorSessionRequiredError(self.permission)
+            return
         if self.permission not in permissions_for(getattr(request.state, "member_role", None)):
             raise PermissionDeniedError(self.permission)
 

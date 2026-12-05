@@ -577,3 +577,31 @@ Erreurs à traiter (détail dans `docs/error-mapping.md`) :
 3. Renommer et passer gérant : le sélecteur de profil d'une autre tablette se met à jour au refresh suivant.
 4. Désactiver : la session du membre se coupe ; son profil disparaît des tablettes après refresh.
 5. Réactiver : il doit se reconnecter en ligne.
+
+## Phase 7b — Déclassement de formule et jeton d'appareil seul
+
+### 1. Fin de la formule Business
+
+- Quand les droits Business se terminent, le serveur désactive tous les employés (`disabled_reason: plan_downgrade`) ; le propriétaire reste actif. Au retour en Business, seuls ces employés sont réactivés ; ceux désactivés à la main restent désactivés.
+- L'app l'apprend par le delta `roster` (refresh, `/sync/changes`) : même traitement qu'une désactivation (effacer les vérificateurs, fermer la session, retirer du sélecteur). Les opérations hors ligne faites entre-temps sont classées comme en 6b (`offline_window` tant que l'appareil ne savait pas).
+- Réactivé : l'employé se reconnecte **en ligne** sur chaque appareil.
+- Écran « Employés » : afficher le motif `plan_downgrade` (« Suspendu : formule Business expirée ») différemment de `manual` (« Désactivé »).
+
+### 2. Jeton d'appareil seul : droits réduits dès qu'un employé est actif
+
+| Jeton | Droits |
+|---|---|
+| obtenu par `POST /auth/login` (mot de passe saisi) | ceux du propriétaire, pendant sa durée de vie (15 min) |
+| renouvelé par `POST /auth/device/refresh`, sans session d'opérateur | pousser la file (`/sync/sales`, `/sync/returns`, caisse : chaque opération garde son `author`), `GET /sync/changes`, ouvrir une session (`/auth/operator`, `/auth/activate`), `GET /members/me` |
+| session d'opérateur (PIN) | ceux du rôle du membre |
+
+- Toute autre route avec le jeton d'appareil seul : **403 `OPERATOR_SESSION_REQUIRED`** (`details.permission`). Réaction : afficher le sélecteur de profil / l'écran PIN, ne **jamais** déconnecter. Le propriétaire aussi passe par son PIN.
+- Conséquence : pousser le **catalogue** modifié (`PUT /sync/products`, `/sync/categories`, permission `catalog.edit`) exige une session d'opérateur qui a cette permission. Garder les produits « dirty » tant qu'aucune session adaptée n'est ouverte ; les envoyer à la prochaine.
+- Boutique sans employé actif : rien ne change.
+
+### Recette suggérée (phase 7b)
+
+1. Boutique Business avec un caissier ; laisser expirer la période (staging : période courte) : au refresh suivant, le caissier disparaît du sélecteur (`plan_downgrade`).
+2. Payer de nouveau (validation admin) : le caissier revient, et doit se reconnecter en ligne.
+3. Avec un employé actif : app au repos sans session (jeton renouvelé) → ouvrir « Employés » renvoie `OPERATOR_SESSION_REQUIRED` → l'app propose le PIN.
+4. Ventes en file envoyées sans session : elles passent ; produit modifié hors ligne : envoyé à la prochaine session d'un gérant ou du propriétaire.

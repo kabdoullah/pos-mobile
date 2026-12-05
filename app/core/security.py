@@ -60,16 +60,22 @@ def access_token_lifetime(device_id: UUID | None) -> int:
     return minutes * 60
 
 
+# Claim `alv` d'un jeton d'appareil émis juste après la saisie du mot de passe.
+PASSWORD_AUTH_LEVEL = "password"  # noqa: S105 (niveau d'authentification, pas un secret)
+
+
 def create_access_token(
     user_id: UUID,
     store_id: UUID | None = None,
     device_id: UUID | None = None,
     member_id: UUID | None = None,
+    auth_level: str | None = None,
 ) -> str:
     """Génère un JWT access token.
 
     Avec `device_id` (appareil enregistré, ADR-0019) : claims `dev`, `mid` et
-    `ver=2`, durée courte. Sans : format historique (~1 h).
+    `ver=2`, durée courte. Sans : format historique (~1 h). `auth_level`
+    (claim `alv`) : `password` si le jeton suit la saisie du mot de passe.
     """
     now = datetime.now(UTC)
     payload: dict[str, Any] = {
@@ -85,6 +91,8 @@ def create_access_token(
         payload["ver"] = 2
         if member_id is not None:
             payload["mid"] = str(member_id)
+        if auth_level is not None:
+            payload["alv"] = auth_level
     return jwt.encode(
         payload,
         settings.jwt_secret_key.get_secret_value(),

@@ -9,6 +9,7 @@ from app.core.dependencies import CurrentActor, CurrentStoreId, CurrentUserId, p
 from app.core.exceptions import ValidationError
 from app.core.permissions import Permission
 from app.modules.attribution.dependencies import SeqHeader, record_device_contact
+from app.modules.members.dependencies import reconcile_store_plan
 from app.modules.members.service import MemberService
 from app.modules.sync.schemas import (
     CategorySyncRequest,
@@ -24,7 +25,8 @@ from app.modules.sync.schemas import (
 from app.modules.sync.service import SyncService
 
 # Chaque appel de synchro est un contact de l'appareil (§9.3) : X-Min-Next-Seq.
-router = APIRouter(dependencies=[Depends(record_device_contact)])
+# Formule réconciliée avant tout classement d'opération (§9.8), puis contact (§9.3).
+router = APIRouter(dependencies=[Depends(reconcile_store_plan), Depends(record_device_contact)])
 
 
 @router.post(

@@ -73,3 +73,7 @@ Plus durable que DuckDNS. Reporté : DuckDNS suffit pour relancer le service san
 - Plus de 500 commerçants ou CPU durablement au-dessus de 70 % : base sur un serveur dédié (voir `docs/architecture.md`).
 - Achat d'un nom de domaine : à faire avant que le parc d'installations de l'app ne grossisse.
 - Un deuxième projet déployé sur le même serveur (prévu par le mainteneur) : le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432. Sortir Caddy dans un reverse proxy commun à tous les projets, et publier Postgres sur un autre port ou plus du tout.
+
+## Amendement — 5 décembre 2026 (tâche horaire)
+
+Deuxième tâche planifiée sur le serveur : la réconciliation des formules (ADR-0017, Business phase 7b), `scripts/reconcile-plans.sh`, toutes les heures, dans la crontab de `deploy` (sans sudo), exécutée dans le conteneur API existant par `docker compose exec`. Aucun service supplémentaire ; elle se connecte en `pos_app` comme l'API. Les sauvegardes restent dans `/etc/cron.d/pos-backup`.
