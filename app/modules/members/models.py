@@ -8,7 +8,17 @@ migration de803566a021 ; ce modèle n'en reprend que les colonnes.
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, String, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.dialects.postgresql import ENUM as PgEnum, UUID as SQLUUID  # noqa: N811
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -49,6 +59,21 @@ class StoreMember(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     # stores.roster_version au dernier changement de ce membre.
     roster_version: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    # PIN (ADR-0020) : Argon2id d'un HMAC poivré ; NULL = PIN à définir.
+    pin_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    credential_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    pin_failed_count: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    pin_locked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Code d'activation à usage unique (TD-1) : SHA-256, 24 h, 5 essais.
+    activation_code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    activation_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    activation_failed_count: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
 
     disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     disabled_roster_version: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

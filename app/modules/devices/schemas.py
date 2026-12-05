@@ -51,6 +51,9 @@ class DeviceRefreshRequest(BaseModel):
     """Renouvellement par le secret de l'appareil (tourné à chaque usage)."""
 
     device_refresh: str = Field(..., min_length=1, max_length=200)
+    # Jeton de la session d'opérateur en cours (même expiré) : renouvelé dans la
+    # limite de 12 h depuis le PIN (ADR-0020, TD-8).
+    operator_token: str | None = Field(default=None, max_length=4000)
 
 
 class EnrolledDevice(BaseModel):

@@ -129,3 +129,34 @@ async def test_migration_store_devices() -> None:
     )
     assert await _sql("SELECT count(*) FROM store_devices") == [(0,)]
     assert await _sql("SELECT count(*) FROM store_activity_log") == [(0,)]
+
+
+_PIN_COLUMN = (
+    "SELECT count(*) FROM information_schema.columns "
+    "WHERE table_name = 'store_members' AND column_name = 'pin_hash'"
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("migtest_db")
+async def test_migration_pin_des_membres() -> None:
+    """77454967b426 : aller-retour, puis downgrade refusé dès qu'un PIN existe."""
+    assert (await _alembic("upgrade", "026b9d9a9391")).returncode == 0
+    await _sql(
+        f"INSERT INTO users (id, phone_number, password_hash) VALUES ('{_U}', '+2250700000401', 'x')",
+        f"INSERT INTO stores (id, owner_id, name) VALUES ('{_S}', '{_U}', 'B')",
+        "INSERT INTO store_members (store_id, user_id, display_name, role, roster_version) "
+        f"VALUES ('{_S}', '{_U}', 'Awa', 'owner', 1)",
+    )
+
+    assert (await _alembic("upgrade", "77454967b426")).returncode == 0
+    assert await _sql(_PIN_COLUMN) == [(1,)]
+    assert await _sql("SELECT credential_version, pin_failed_count FROM store_members") == [(1, 0)]
+    assert (await _alembic("downgrade", "026b9d9a9391")).returncode == 0
+    assert await _sql(_PIN_COLUMN) == [(0,)]
+
+    assert (await _alembic("upgrade", "77454967b426")).returncode == 0
+    await _sql("UPDATE store_members SET pin_hash = 'x'")
+    refused = await _alembic("downgrade", "026b9d9a9391")
+    assert refused.returncode != 0
+    assert "des PIN sont définis" in refused.stderr

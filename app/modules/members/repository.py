@@ -32,11 +32,56 @@ class MemberRepository:
         """Pose app.current_store_id pour la transaction en cours (RLS)."""
         await set_store_context(self.db, store_id)
 
-    async def get_by_id(self, member_id: UUID) -> StoreMember | None:
+    async def get_by_id(self, member_id: UUID, *, for_update: bool = False) -> StoreMember | None:
         """Membre par son id (visible seulement dans le contexte de sa boutique)."""
-        return (
-            await self.db.execute(select(StoreMember).where(StoreMember.id == member_id))
-        ).scalar_one_or_none()
+        stmt = select(StoreMember).where(StoreMember.id == member_id)
+        if for_update:
+            stmt = stmt.with_for_update()
+        return (await self.db.execute(stmt)).scalar_one_or_none()
+
+    async def initialize_owner_pin(self, member_id: UUID, pin_hash: str) -> int | None:
+        """Pose le premier PIN du propriétaire, si aucun n'existe (écriture atomique, §20.9).
+
+        Renvoie la nouvelle credential_version, ou None si le membre n'est pas
+        le propriétaire actif ou a déjà un PIN.
+        """
+        result = await self.db.execute(
+            text(
+                "UPDATE store_members SET pin_hash = :h, "
+                "credential_version = credential_version + 1, "
+                "activated_at = coalesce(activated_at, now()), "
+                "pin_failed_count = 0, pin_locked_until = NULL "
+                "WHERE id = :id AND role = 'owner' AND is_active AND pin_hash IS NULL "
+                "RETURNING credential_version"
+            ),
+            {"h": pin_hash, "id": member_id},
+        )
+        version: int | None = result.scalar_one_or_none()
+        return version
+
+    async def bump_roster_version(self, store_id: UUID) -> int:
+        """Incrémente stores.roster_version (verrou de ligne : sérialise les changements)."""
+        result = await self.db.execute(
+            text(
+                "UPDATE stores SET roster_version = roster_version + 1 WHERE id = :s "
+                "RETURNING roster_version"
+            ),
+            {"s": store_id},
+        )
+        version: int = result.scalar_one()
+        return version
+
+    async def roster_version(self, store_id: UUID) -> int:
+        """Version courante de la liste des membres de la boutique."""
+        result = await self.db.execute(
+            text("SELECT roster_version FROM stores WHERE id = :s"), {"s": store_id}
+        )
+        version: int = result.scalar_one()
+        return version
+
+    async def flush(self) -> None:
+        """Écrit les modifications en attente."""
+        await self.db.flush()
 
     async def create(self, member: StoreMember) -> StoreMember:
         """Crée un membre."""

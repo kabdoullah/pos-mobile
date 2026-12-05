@@ -9,6 +9,7 @@ from app.core import seed
 from app.core.config import Settings, settings
 
 _JWT = "j" * 40
+_PEPPER = "p" * 40
 
 
 def _settings(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
@@ -16,6 +17,7 @@ def _settings(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@localhost/db")
     monkeypatch.setenv("JWT_SECRET_KEY", _JWT)
+    monkeypatch.setenv("PIN_PEPPER", _PEPPER)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     return Settings(_env_file=None)  # type: ignore[call-arg]
@@ -66,3 +68,20 @@ async def test_support_contact_missing_warning() -> None:
     ):
         await seed.seed_platform_admin()
     log.warning.assert_called_once_with("support_contact_missing")
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+@pytest.mark.parametrize("pepper", ["", "court", _JWT, "k" * 32])
+def test_pin_pepper_required_and_distinct(
+    monkeypatch: pytest.MonkeyPatch, environment: str, pepper: str
+) -> None:
+    """TD-2 : poivre obligatoire, au moins 32 caractères, distinct des secrets JWT."""
+    with pytest.raises(ValidationError, match="PIN_PEPPER"):
+        _settings(
+            monkeypatch, ENVIRONMENT=environment, PIN_PEPPER=pepper, ADMIN_JWT_SECRET="k" * 32
+        )
+
+
+def test_pin_pepper_optional_locally(monkeypatch: pytest.MonkeyPatch) -> None:
+    s = _settings(monkeypatch, ENVIRONMENT="local", PIN_PEPPER="")
+    assert s.pin_pepper.get_secret_value() == ""

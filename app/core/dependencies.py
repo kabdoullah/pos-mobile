@@ -8,8 +8,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db, set_store_context
-from app.core.exceptions import DeviceRevokedError, StepUpRequiredError, UnauthorizedError
-from app.core.security import decode_token, session_revoked
+from app.core.exceptions import (
+    DeviceRevokedError,
+    OperatorSessionExpiredError,
+    StepUpRequiredError,
+    UnauthorizedError,
+    ValidationError,
+)
+from app.core.security import decode_token, operator_session_expired, session_revoked
 
 
 async def get_current_user_id(
@@ -39,30 +45,47 @@ async def get_current_user_id(
     if row is None or session_revoked(getattr(request.state, "token_iat", None), row[0]):
         raise UnauthorizedError("Session expired")
 
+    # Jeton de session d'opérateur : refusé au-delà de 12 h depuis le PIN (TD-8).
+    operator_at = getattr(request.state, "operator_session_at", None)
+    if operator_at is not None and operator_session_expired(operator_at):
+        raise OperatorSessionExpiredError
     device_id: UUID | None = getattr(request.state, "device_id", None)
     if device_id is not None:
-        await _assert_device_active(request, db, device_id)
+        await _assert_device_and_operator(request, db, device_id, operator_at is not None)
     return user_id
 
 
-async def _assert_device_active(request: Request, db: AsyncSession, device_id: UUID) -> None:
-    """Refuse un jeton d'appareil dont l'enregistrement est révoqué (ADR-0019).
+async def _assert_device_and_operator(
+    request: Request, db: AsyncSession, device_id: UUID, operator: bool
+) -> None:
+    """Refuse un appareil révoqué (ADR-0019) et une session d'opérateur périmée (ADR-0020).
 
-    store_devices est sous RLS : on pose le contexte de la boutique du jeton
-    (signé), comme get_tenant_db le fera pour la route.
+    Une seule requête : l'appareil, et pour un jeton d'opérateur, son membre
+    (toujours actif, même version de PIN qu'à l'ouverture : une
+    réinitialisation ou un changement de PIN coupe la session aussitôt).
+    store_devices et store_members sont sous RLS : on pose le contexte de la
+    boutique du jeton (signé), comme get_tenant_db le fera pour la route.
     """
     store_id: UUID | None = getattr(request.state, "store_id", None)
     if store_id is None:
         raise DeviceRevokedError
     await set_store_context(db, store_id)
-    revoked = (
+    row = (
         await db.execute(
-            text("SELECT revoked_at IS NOT NULL FROM store_devices WHERE id = :did"),
-            {"did": device_id},
+            text(
+                "SELECT d.revoked_at IS NOT NULL, m.is_active, m.credential_version "
+                "FROM store_devices d LEFT JOIN store_members m ON m.id = :mid "
+                "WHERE d.id = :did"
+            ),
+            {"did": device_id, "mid": getattr(request.state, "member_id", None)},
         )
-    ).scalar_one_or_none()
-    if revoked is None or revoked:
+    ).one_or_none()
+    if row is None or row[0]:
         raise DeviceRevokedError
+    if operator and (
+        not row[1] or row[2] != getattr(request.state, "operator_credential_version", None)
+    ):
+        raise OperatorSessionExpiredError
 
 
 async def get_current_store_id(
@@ -91,20 +114,40 @@ def get_current_device_id(request: Request) -> UUID | None:
     return device_id
 
 
+def get_current_member_id(
+    request: Request,
+    _user_id: Annotated[UUID, Depends(get_current_user_id)],
+) -> UUID:
+    """Membre du jeton (claim `mid`) : appareil enregistré requis (ADR-0019)."""
+    member_id: UUID | None = getattr(request.state, "member_id", None)
+    if member_id is None or getattr(request.state, "device_id", None) is None:
+        raise ValidationError("This request does not come from an enrolled device.")
+    return member_id
+
+
+def step_up_valid(request: Request, user_id: UUID, token: str | None) -> bool:
+    """Vrai si `token` est un jeton d'authentification renforcée valide pour cette requête.
+
+    Il doit appartenir au même compte, au même appareil et au même membre que
+    le jeton d'accès.
+    """
+    payload = decode_token(token) if token else None
+    if payload is None or payload.get("type") != "step_up" or payload.get("sub") != str(user_id):
+        return False
+    device_id = getattr(request.state, "device_id", None)
+    member_id = getattr(request.state, "member_id", None)
+    return payload.get("dev") == (str(device_id) if device_id is not None else None) and (
+        payload.get("mid") == (str(member_id) if member_id is not None else None)
+    )
+
+
 async def require_step_up(
     request: Request,
     user_id: Annotated[UUID, Depends(get_current_user_id)],
     x_step_up_token: Annotated[str | None, Header()] = None,
 ) -> None:
-    """Exige un jeton d'authentification renforcée valide (POST /auth/step-up).
-
-    Il doit appartenir au même compte et au même appareil que le jeton d'accès.
-    """
-    payload = decode_token(x_step_up_token) if x_step_up_token else None
-    if payload is None or payload.get("type") != "step_up" or payload.get("sub") != str(user_id):
-        raise StepUpRequiredError
-    device_id = getattr(request.state, "device_id", None)
-    if payload.get("dev") != (str(device_id) if device_id is not None else None):
+    """Exige un jeton d'authentification renforcée valide (POST /auth/step-up)."""
+    if not step_up_valid(request, user_id, x_step_up_token):
         raise StepUpRequiredError
 
 
@@ -112,4 +155,5 @@ async def require_step_up(
 CurrentUserId = Annotated[UUID, Depends(get_current_user_id)]
 CurrentStoreId = Annotated[UUID, Depends(get_current_store_id)]
 CurrentDeviceId = Annotated[UUID | None, Depends(get_current_device_id)]
+CurrentMemberId = Annotated[UUID, Depends(get_current_member_id)]
 StepUp = Annotated[None, Depends(require_step_up)]

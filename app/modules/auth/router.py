@@ -1,17 +1,28 @@
 """Routes du module auth."""
 
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, status
 
 from app.core.db import DbSession, TenantDbSession
-from app.core.dependencies import CurrentDeviceId, CurrentUserId
+from app.core.dependencies import CurrentDeviceId, CurrentStoreId, CurrentUserId
 from app.core.email import EmailService, get_email_service
-from app.core.exceptions import DeviceEnrollmentForbiddenError, StoreSuspendedError
+from app.core.exceptions import (
+    DeviceEnrollmentForbiddenError,
+    StoreSuspendedError,
+    ValidationError,
+)
 from app.core.rate_limit import client_ip, rate_limiter
 from app.modules.auth import schemas
 from app.modules.auth.service import AuthService, UserService, normalize_login_phone
 from app.modules.devices.schemas import DeviceRefreshRequest
+from app.modules.members.schemas import (
+    ActivateRequest,
+    OperatorLoginRequest,
+    OperatorTokenResponse,
+)
+from app.modules.members.service import PinService
 
 router = APIRouter()
 users_router = APIRouter()
@@ -40,6 +51,11 @@ _VERIFY_PER_IP = 10  # par heure
 _RESEND_VERIFICATION_PER_USER = 3  # par heure
 _UPDATE_EMAIL_PER_USER = 5  # par heure (chaque appel envoie un email)
 _STEP_UP_FAILS_PER_USER = 5  # par 15 minutes, un succès remet à zéro
+# PIN (ADR-0020) : le barème par membre est en base ; ces limites freinent le
+# balayage de plusieurs membres depuis un même appareil ou une même IP.
+_OPERATOR_PER_DEVICE = 30  # par 15 minutes
+_OPERATOR_PER_IP = 60  # par minute
+_ACTIVATE_PER_DEVICE = 10  # par 15 minutes
 
 
 def get_auth_service(
@@ -139,7 +155,66 @@ async def device_refresh(
     L'ancien secret ne vaut plus que 2 min (réponse perdue) ; présenté plus tard,
     il révoque l'appareil. 401 DEVICE_REVOKED : appareil révoqué.
     """
-    return await service.device_refresh(payload.device_refresh)
+    return await service.device_refresh(payload.device_refresh, payload.operator_token)
+
+
+def _enrolled(device_id: UUID | None) -> UUID:
+    if device_id is None:
+        raise ValidationError("This request does not come from an enrolled device.")
+    return device_id
+
+
+@router.post(
+    "/operator",
+    response_model=OperatorTokenResponse,
+    summary="Ouvrir une session d'opérateur par PIN",
+)
+async def operator_login(
+    payload: OperatorLoginRequest,
+    request: Request,
+    db: TenantDbSession,
+    user_id: CurrentUserId,
+    store_id: CurrentStoreId,
+    device_id: CurrentDeviceId,
+) -> OperatorTokenResponse:
+    """PIN d'un membre de la boutique, sur un appareil enregistré → jeton d'opérateur.
+
+    403 PIN_INVALID (avec `details.retry_after_seconds` quand une attente
+    commence), 429 PIN_LOCKED pendant l'attente, 403 PIN_BLOCKED après 10 échecs,
+    403 PIN_NOT_SET si le membre n'a pas encore de PIN.
+    """
+    device = _enrolled(device_id)
+    await rate_limiter.hit_many(
+        [
+            (f"operator:device:{device}", _OPERATOR_PER_DEVICE, _LOGIN_WINDOW),
+            (f"operator:ip:{client_ip(request)}", _OPERATOR_PER_IP, _MINUTE),
+        ]
+    )
+    return await PinService(db).open_session(
+        user_id, store_id, device, payload.member_id, payload.pin
+    )
+
+
+@router.post(
+    "/activate",
+    response_model=OperatorTokenResponse,
+    summary="Activer un employé (code puis PIN)",
+)
+async def activate(
+    payload: ActivateRequest,
+    db: TenantDbSession,
+    user_id: CurrentUserId,
+    store_id: CurrentStoreId,
+    device_id: CurrentDeviceId,
+) -> OperatorTokenResponse:
+    """Code d'activation remis par le propriétaire + PIN choisi par l'employé.
+
+    403 ACTIVATION_INVALID (code faux, expiré ou déjà utilisé ; effacé après
+    5 échecs), 422 PIN_TOO_WEAK (`details.reason`).
+    """
+    device = _enrolled(device_id)
+    await rate_limiter.hit(f"activate:device:{device}", _ACTIVATE_PER_DEVICE, _LOGIN_WINDOW)
+    return await PinService(db).activate(user_id, store_id, device, payload)
 
 
 @router.post(
@@ -149,18 +224,21 @@ async def device_refresh(
 )
 async def step_up(
     payload: schemas.StepUpRequest,
+    request: Request,
     service: AuthServiceDep,
     user_id: CurrentUserId,
     device_id: CurrentDeviceId,
 ) -> schemas.StepUpResponse:
     """Mot de passe du compte → jeton de 5 min pour l'en-tête X-Step-Up-Token.
 
-    403 si le mot de passe est faux. Lié au compte et à l'appareil du jeton.
+    403 si le mot de passe est faux. Lié au compte, à l'appareil et au membre
+    du jeton : un autre opérateur du même appareil ne peut pas le réutiliser.
     """
     # Comme le login : chaque essai compte, un succès remet le compteur à zéro.
     key = f"step_up:user:{user_id}"
     await rate_limiter.hit(key, _STEP_UP_FAILS_PER_USER, _LOGIN_WINDOW)
-    response = await service.step_up(user_id, device_id, payload.password)
+    member_id = getattr(request.state, "member_id", None)
+    response = await service.step_up(user_id, device_id, member_id, payload.password)
     await rate_limiter.clear(key)
     return response
 

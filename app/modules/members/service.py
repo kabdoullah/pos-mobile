@@ -1,16 +1,43 @@
 """Logique métier du module members (ADR-0019).
 
 Phase 2 de Ma Caisse Business : chaque boutique a son membre propriétaire et
-la boutique d'un compte se résout par son appartenance. Les employés, leurs
-PIN et leur gestion arrivent dans les phases suivantes.
+la boutique d'un compte se résout par son appartenance. Phase 4 : PIN des
+membres et sessions d'opérateur (ADR-0020). La gestion des employés arrive en
+phase 7.
 """
 
-from uuid import UUID
+import hashlib
+import hmac
+import secrets
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
+from app.core.exceptions import NotFoundError, PinLockedError, ValidationError
+from app.core.security import (
+    access_token_lifetime,
+    create_operator_token,
+    hash_pin,
+    operator_session_expired,
+    verify_pin,
+)
+from app.modules.activity.schemas import ActivityEvent
+from app.modules.activity.service import ActivityService
 from app.modules.members import schemas
+from app.modules.members.exceptions import (
+    ActivationInvalidError,
+    OwnerRequiredError,
+    PinAlreadySetError,
+    PinBlockedError,
+    PinInvalidError,
+    PinNotSetError,
+    PinTooWeakError,
+)
 from app.modules.members.models import StoreMember
+from app.modules.members.pin_policy import pin_weakness
 from app.modules.members.repository import MemberRepository
 
 
@@ -77,3 +104,320 @@ class MemberService:
             await self.repo.update_display_name(
                 member, schemas.owner_display_name(user_display_name)
             )
+
+
+# Barème progressif (§6.5) : attente imposée après N échecs consécutifs ; au-delà
+# de _PIN_MAX_FAILURES, le PIN est bloqué jusqu'à sa réinitialisation.
+_PIN_DELAYS = {5: 30, 6: 60, 7: 300, 8: 900, 9: 3600}
+_PIN_MAX_FAILURES = 10
+_ACTIVATION_MAX_FAILURES = 5
+
+
+def _code_hash(member_id: UUID, code: str) -> str:
+    return hashlib.sha256(f"{member_id}:{code}".encode()).hexdigest()
+
+
+def _check_strength(pin: str) -> None:
+    weakness = pin_weakness(pin, datetime.now(UTC).date())
+    if weakness is not None:
+        raise PinTooWeakError(weakness.value)
+
+
+def _profile(member: StoreMember) -> schemas.MemberProfile:
+    return schemas.MemberProfile(
+        id=member.id,
+        display_name=member.display_name,
+        role=schemas.MemberRole(member.role),
+        credential_version=member.credential_version,
+        pin_set=member.pin_hash is not None,
+    )
+
+
+class PinService:
+    """PIN des membres et sessions d'opérateur (ADR-0020).
+
+    Le contexte boutique (RLS) doit être posé : routes sous TenantDbSession, ou
+    DeviceService.refresh. Un échec qui doit compter est validé (commit) avant
+    de lever l'erreur : la requête échoue, le compteur reste.
+    """
+
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+        self.repo = MemberRepository(db)
+        self.activity = ActivityService(db)
+
+    # --- Profil -------------------------------------------------------------------
+
+    async def profile(self, member_id: UUID) -> schemas.MemberProfile:
+        """Profil du membre du jeton."""
+        member = await self.repo.get_by_id(member_id)
+        if member is None or not member.is_active:
+            raise PinInvalidError
+        return _profile(member)
+
+    # --- Sessions d'opérateur ----------------------------------------------------
+
+    async def open_session(
+        self, account_id: UUID, store_id: UUID, device_id: UUID, member_id: UUID, pin: str
+    ) -> schemas.OperatorTokenResponse:
+        """Vérifie le PIN (barème en base) et ouvre une session d'opérateur."""
+        member = await self._authenticate(store_id, device_id, member_id, pin)
+        return await self._session(account_id, store_id, device_id, member)
+
+    async def activate(
+        self,
+        account_id: UUID,
+        store_id: UUID,
+        device_id: UUID,
+        request: schemas.ActivateRequest,
+    ) -> schemas.OperatorTokenResponse:
+        """Première activation d'un employé (TD-1) : code à usage unique, puis PIN choisi.
+
+        Code faux, expiré, absent ou d'un autre membre : même réponse. Après
+        5 codes faux, le code est effacé (le propriétaire en génère un autre).
+        """
+        _check_strength(request.pin)
+        member = await self.repo.get_by_id(request.member_id, for_update=True)
+        now = datetime.now(UTC)
+        if (
+            member is None
+            or not member.is_active
+            or member.activation_code_hash is None
+            or member.activation_expires_at is None
+            or member.activation_expires_at <= now
+        ):
+            raise ActivationInvalidError
+        if not hmac.compare_digest(
+            _code_hash(member.id, request.activation_code), member.activation_code_hash
+        ):
+            member.activation_failed_count += 1
+            if member.activation_failed_count >= _ACTIVATION_MAX_FAILURES:
+                self._clear_activation(member)
+            await self.db.commit()
+            raise ActivationInvalidError
+
+        self._set_pin(member, request.pin)
+        member.activated_at = member.activated_at or now
+        self._clear_activation(member)
+        await self.repo.flush()
+        await self.activity.record(
+            store_id,
+            ActivityEvent.MEMBER_ACTIVATED,
+            actor_member_id=member.id,
+            target_member_id=member.id,
+            device_id=device_id,
+        )
+        return await self._session(account_id, store_id, device_id, member)
+
+    async def renew_session(
+        self, account_id: UUID, store_id: UUID, device_id: UUID, claims: dict[str, Any]
+    ) -> tuple[schemas.OperatorTokenResponse | None, str | None]:
+        """Renouvelle une session d'opérateur en recopiant `osid` et `osat` (TD-8).
+
+        Renvoie (jeton, None) ou (None, motif) : `invalid`, `expired`,
+        `member_disabled`, `credential_changed`.
+        """
+        if (
+            claims.get("dev") != str(device_id)
+            or claims.get("store_id") != str(store_id)
+            or not isinstance(claims.get("osid"), str)
+            or claims.get("mid") is None
+        ):
+            return None, "invalid"
+        if operator_session_expired(claims.get("osat")):
+            return None, "expired"
+        member = await self.repo.get_by_id(UUID(str(claims["mid"])))
+        if member is None or not member.is_active:
+            return None, "member_disabled"
+        if member.pin_hash is None or member.credential_version != claims.get("cv"):
+            return None, "credential_changed"
+        response = await self._session(
+            account_id,
+            store_id,
+            device_id,
+            member,
+            osid=str(claims["osid"]),
+            osat=float(claims["osat"]),
+        )
+        return response, None
+
+    # --- PIN du membre -----------------------------------------------------------
+
+    async def initialize_owner_pin(
+        self, account_id: UUID, store_id: UUID, device_id: UUID, member_id: UUID, pin: str
+    ) -> schemas.OperatorTokenResponse:
+        """Premier PIN serveur du propriétaire (§20.9) : une seule fois, écriture atomique."""
+        _check_strength(pin)
+        version = await self.repo.initialize_owner_pin(member_id, hash_pin(member_id, pin))
+        member = await self.repo.get_by_id(member_id)
+        if version is None:
+            if member is not None and member.role == schemas.MemberRole.OWNER.value:
+                raise PinAlreadySetError
+            raise OwnerRequiredError
+        assert member is not None
+        await self.db.refresh(member)
+        await self.activity.record(
+            store_id,
+            ActivityEvent.OWNER_PIN_INITIALIZED,
+            actor_member_id=member_id,
+            device_id=device_id,
+        )
+        return await self._session(account_id, store_id, device_id, member)
+
+    async def change_pin(
+        self,
+        account_id: UUID,
+        store_id: UUID,
+        device_id: UUID,
+        member_id: UUID,
+        request: schemas.PinChangeRequest,
+        *,
+        step_up: bool,
+    ) -> schemas.OperatorTokenResponse:
+        """Change le PIN du membre du jeton et ouvre une nouvelle session.
+
+        Avec le PIN actuel (barème appliqué), ou, pour le propriétaire
+        seulement, avec l'authentification renforcée (PIN oublié ou bloqué, A8).
+        """
+        _check_strength(request.new_pin)
+        if request.current_pin is not None:
+            member = await self._authenticate(store_id, device_id, member_id, request.current_pin)
+        else:
+            member_or_none = await self.repo.get_by_id(member_id, for_update=True)
+            if (
+                not step_up
+                or member_or_none is None
+                or not member_or_none.is_active
+                or member_or_none.role != schemas.MemberRole.OWNER.value
+            ):
+                raise PinInvalidError
+            member = member_or_none
+            member.activated_at = member.activated_at or datetime.now(UTC)
+        self._set_pin(member, request.new_pin)
+        await self.repo.flush()
+        await self.activity.record(
+            store_id,
+            ActivityEvent.PIN_CHANGED,
+            actor_member_id=member.id,
+            target_member_id=member.id,
+            device_id=device_id,
+            details={"method": "pin" if request.current_pin is not None else "password"},
+        )
+        return await self._session(account_id, store_id, device_id, member)
+
+    async def reset_pin(
+        self, store_id: UUID, owner_member_id: UUID, device_id: UUID, target_id: UUID
+    ) -> schemas.ActivationCodeResponse:
+        """Le propriétaire efface le PIN d'un employé et obtient un code d'activation (TD-1).
+
+        Le propriétaire ne connaît jamais le PIN (DM-3). Son propre PIN se
+        change par PUT /members/me/pin avec l'authentification renforcée.
+        """
+        owner = await self.repo.get_by_id(owner_member_id)
+        if owner is None or not owner.is_active or owner.role != schemas.MemberRole.OWNER.value:
+            raise OwnerRequiredError
+        target = await self.repo.get_by_id(target_id, for_update=True)
+        if target is None or not target.is_active:
+            raise NotFoundError("Member not found.")
+        if target.role == schemas.MemberRole.OWNER.value:
+            raise ValidationError("Use PUT /members/me/pin to change the owner's PIN.")
+
+        code = f"{secrets.randbelow(10**8):08d}"
+        expires_at = datetime.now(UTC) + timedelta(hours=settings.activation_code_ttl_hours)
+        target.pin_hash = None
+        target.credential_version += 1
+        target.pin_failed_count = 0
+        target.pin_locked_until = None
+        target.activation_code_hash = _code_hash(target.id, code)
+        target.activation_expires_at = expires_at
+        target.activation_failed_count = 0
+        target.roster_version = await self.repo.bump_roster_version(store_id)
+        await self.repo.flush()
+        await self.activity.record(
+            store_id,
+            ActivityEvent.PIN_RESET,
+            actor_member_id=owner_member_id,
+            target_member_id=target.id,
+            device_id=device_id,
+        )
+        return schemas.ActivationCodeResponse(
+            member_id=target.id, activation_code=code, expires_at=expires_at
+        )
+
+    # --- Interne -------------------------------------------------------------------
+
+    async def _authenticate(
+        self, store_id: UUID, device_id: UUID, member_id: UUID, pin: str
+    ) -> StoreMember:
+        """Vérifie le PIN avec le barème progressif enregistré en base (§6.5)."""
+        member = await self.repo.get_by_id(member_id, for_update=True)
+        if member is None or not member.is_active:
+            verify_pin(member_id, pin, None)  # même coût qu'une vraie vérification
+            raise PinInvalidError
+        if member.pin_hash is None:
+            raise PinNotSetError
+        if member.pin_failed_count >= _PIN_MAX_FAILURES:
+            raise PinBlockedError
+        now = datetime.now(UTC)
+        if member.pin_locked_until is not None and member.pin_locked_until > now:
+            raise PinLockedError(int((member.pin_locked_until - now).total_seconds()) + 1)
+
+        if verify_pin(member.id, pin, member.pin_hash):
+            member.pin_failed_count = 0
+            member.pin_locked_until = None
+            await self.repo.flush()
+            return member
+
+        member.pin_failed_count += 1
+        delay = _PIN_DELAYS.get(member.pin_failed_count)
+        member.pin_locked_until = now + timedelta(seconds=delay) if delay else None
+        blocked = member.pin_failed_count >= _PIN_MAX_FAILURES
+        if blocked:
+            await self.activity.record(
+                store_id, ActivityEvent.PIN_BLOCKED, target_member_id=member.id, device_id=device_id
+            )
+        await self.db.commit()
+        if blocked:
+            raise PinBlockedError
+        raise PinInvalidError(delay)
+
+    def _set_pin(self, member: StoreMember, pin: str) -> None:
+        member.pin_hash = hash_pin(member.id, pin)
+        member.credential_version += 1
+        member.pin_failed_count = 0
+        member.pin_locked_until = None
+
+    @staticmethod
+    def _clear_activation(member: StoreMember) -> None:
+        member.activation_code_hash = None
+        member.activation_expires_at = None
+        member.activation_failed_count = 0
+
+    async def _session(
+        self,
+        account_id: UUID,
+        store_id: UUID,
+        device_id: UUID,
+        member: StoreMember,
+        *,
+        osid: str | None = None,
+        osat: float | None = None,
+    ) -> schemas.OperatorTokenResponse:
+        opened_at = osat if osat is not None else datetime.now(UTC).timestamp()
+        token = create_operator_token(
+            account_id,
+            store_id,
+            device_id,
+            member.id,
+            credential_version=member.credential_version,
+            osid=osid or uuid4().hex,
+            osat=opened_at,
+        )
+        return schemas.OperatorTokenResponse(
+            access_token=token,
+            expires_in=access_token_lifetime(device_id),
+            operator_session_expires_at=datetime.fromtimestamp(opened_at, UTC)
+            + timedelta(hours=settings.operator_session_max_hours),
+            member=_profile(member),
+            roster_version=await self.repo.roster_version(store_id),
+        )

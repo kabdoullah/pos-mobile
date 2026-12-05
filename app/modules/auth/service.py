@@ -27,6 +27,7 @@ from app.core.security import (
     create_access_token,
     create_refresh_token,
     create_step_up_token,
+    decode_expired_access_token,
     decode_token,
     hash_password,
     session_revoked,
@@ -41,7 +42,7 @@ from app.modules.auth.repository import (
 )
 from app.modules.devices.schemas import DeviceInfo, DeviceRevokeReason, EnrolledDevice
 from app.modules.devices.service import DeviceService
-from app.modules.members.service import MemberService
+from app.modules.members.service import MemberService, PinService
 from app.modules.stores.service import StoreService
 
 logger = structlog.get_logger()
@@ -232,11 +233,15 @@ class AuthService:
         await self._active_store_id(user.id)
         return await self._enroll(user.id, device)
 
-    async def device_refresh(self, device_refresh: str) -> schemas.TokenResponse:
+    async def device_refresh(
+        self, device_refresh: str, operator_token: str | None = None
+    ) -> schemas.TokenResponse:
         """Renouvelle le jeton d'un appareil enregistré par son secret, qui tourne (TD-11).
 
-        Phase 3 : le jeton porte encore le compte du propriétaire qui a
-        enregistré l'appareil (les jetons d'opérateur arrivent en phase 4).
+        Le jeton porte le compte du propriétaire qui a enregistré l'appareil.
+        Avec `operator_token`, renouvelle aussi la session d'opérateur en cours
+        (mêmes `osid`/`osat`, 12 h au plus, ADR-0020) ; un refus ne fait pas
+        échouer la requête : le motif est renvoyé, l'app redemande le PIN.
         """
         enrolled = await DeviceService(self.db).refresh(device_refresh)
         user_id = await MemberService(self.db).account_of(enrolled.member_id)
@@ -244,10 +249,21 @@ class AuthService:
         if user is None or not user.is_active:
             raise UnauthorizedError("User not found or disabled.")
         await assert_store_active(self.db, enrolled.store_id)
-        return self._device_tokens(user.id, enrolled)
+        response = self._device_tokens(user.id, enrolled)
+        if operator_token is not None:
+            claims = decode_expired_access_token(operator_token)
+            if claims is None:
+                response.operator_session_end_reason = "invalid"
+            else:
+                operator, reason = await PinService(self.db).renew_session(
+                    user.id, enrolled.store_id, enrolled.device_id, claims
+                )
+                response.operator = operator
+                response.operator_session_end_reason = reason
+        return response
 
     async def step_up(
-        self, user_id: UUID, device_id: UUID | None, password: str
+        self, user_id: UUID, device_id: UUID | None, member_id: UUID | None, password: str
     ) -> schemas.StepUpResponse:
         """Authentification renforcée : jeton de 5 min lié au compte et à l'appareil.
 
@@ -257,7 +273,7 @@ class AuthService:
         if user is None or not verify_password(password, user.password_hash):
             raise ForbiddenError("Invalid password.")
         return schemas.StepUpResponse(
-            step_up_token=create_step_up_token(user.id, device_id),
+            step_up_token=create_step_up_token(user.id, device_id, member_id),
             expires_in=settings.step_up_token_expire_minutes * 60,
         )
 
@@ -277,6 +293,7 @@ class AuthService:
             expires_in=access_token_lifetime(enrolled.device_id),
             device_id=enrolled.device_id,
             device_refresh=enrolled.device_refresh,
+            member_id=enrolled.member_id,
         )
 
     async def _user_from_legacy_refresh(self, refresh_token: str) -> User:

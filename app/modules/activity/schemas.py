@@ -9,3 +9,8 @@ class ActivityEvent(StrEnum):
     DEVICE_ENROLLED = "device_enrolled"
     DEVICE_REVOKED = "device_revoked"
     DEVICE_REFRESH_REUSE = "device_refresh_reuse"
+    MEMBER_ACTIVATED = "member_activated"
+    OWNER_PIN_INITIALIZED = "owner_pin_initialized"
+    PIN_CHANGED = "pin_changed"
+    PIN_RESET = "pin_reset"
+    PIN_BLOCKED = "pin_blocked"

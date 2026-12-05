@@ -2,7 +2,7 @@
 
 Ce document décrit, phase par phase, ce que le backend de la formule Business change pour l'app (`pos-mobile-app`). Il est mis à jour à chaque phase livrée.
 
-Références : ADR-0019 (`docs/adr/0019-membres-appareils-operateurs.md`), codes d'erreur (`docs/error-mapping.md`), Swagger (`/docs`).
+Références : ADR-0019 (`docs/adr/0019-membres-appareils-operateurs.md`), ADR-0020 (`docs/adr/0020-pin-des-membres.md`), codes d'erreur (`docs/error-mapping.md`), Swagger (`/docs`).
 
 **Ordre de déploiement :** le backend d'une phase est en production avant la version de l'app qui s'en sert. Toutes les phases restent compatibles avec l'app actuelle (1.4.x) : rien n'est obligatoire tant que `LEGACY_REFRESH_UNTIL` n'est pas fixé (voir la phase 3).
 
@@ -11,6 +11,7 @@ Références : ADR-0019 (`docs/adr/0019-membres-appareils-operateurs.md`), codes
 | 1 — Révocation à la réinitialisation du mot de passe | livré | Gérer le 401 après une réinitialisation |
 | 2 — Membres de la boutique | livré | Rien |
 | 3 — Appareils enregistrés | livré | Enregistrement, secret rotatif, `DEVICE_REVOKED`, écran « Appareils », step-up |
+| 4 — PIN par membre, sessions d'opérateur | livré | PIN à 6 chiffres vérifié par le serveur, vérificateur local par membre, migration du PIN du propriétaire, session de 12 h au plus |
 
 ---
 
@@ -197,3 +198,125 @@ Claims ajoutés pour un appareil : `dev` (id de l'enregistrement), `mid` (membre
 4. Depuis un 2ᵉ appareil, révoquer le 1ᵉʳ (step-up) → écran « Appareil révoqué » sur le 1ᵉʳ, file conservée ; nouveau login → la file se synchronise.
 5. Installer la nouvelle version par-dessus la 1.4.x connectée → enregistrement automatique par `/devices/enroll`, sans ressaisie.
 6. iOS : désinstaller / réinstaller → aucun ancien secret réutilisé.
+
+---
+
+## Phase 4 — PIN par membre et sessions d'opérateur
+
+### Principe
+
+Chaque membre a son PIN à **6 chiffres**. Connecté, l'app le fait vérifier par le serveur (`POST /auth/operator`) et reçoit un **jeton d'opérateur**. Hors ligne, elle le vérifie elle-même contre un **vérificateur local par membre**, créé après une vérification en ligne réussie (jamais avant).
+
+Les règles « le PIN n'est jamais envoyé au backend » et « 5 tentatives puis 5 min » sont remplacées (`.claude/rules/mobile-conventions.md`, ADR-0020).
+
+En phase 4, il n'existe que le propriétaire : l'écran de choix du profil et l'activation des employés arrivent avec les phases 7 et 8. Le contrat des employés est déjà décrit ci-dessous (§ 6).
+
+### 1. Profil du membre de l'appareil
+
+Le login avec `device` (et `/auth/device/refresh`) renvoie maintenant `member_id` : le propriétaire.
+
+`GET /api/v1/members/me` (jeton d'appareil) :
+
+```json
+{ "id": "…", "display_name": "Awa", "role": "owner", "credential_version": 1, "pin_set": false }
+```
+
+### 2. Migration du PIN du propriétaire (4 → 6 chiffres)
+
+- Tant que `pin_set` est `false`, l'**ancien PIN local à 4 chiffres reste accepté hors ligne**. Ne jamais bloquer l'accès faute de réseau.
+- À la première occasion en ligne : écran « Choisissez un nouveau code à 6 chiffres ». Demander le mot de passe (`POST /auth/step-up`), puis le nouveau PIN deux fois :
+
+`POST /api/v1/members/me/pin/initialize` + `X-Step-Up-Token`
+
+```json
+{ "pin": "482915" }
+```
+
+→ `200` : **jeton d'opérateur** (format au § 4). Alors créer le vérificateur local et **effacer l'ancien PIN à 4 chiffres** (refusé ensuite).
+
+- `422 PIN_TOO_WEAK` (`details.reason`) : faire choisir un autre PIN. `409 PIN_ALREADY_SET` : déjà fait (depuis un autre appareil) → passer à la saisie du PIN (§ 3).
+- Interruption ou échec : l'ancien PIN reste valable, reproposer plus tard.
+
+### 3. Ouvrir une session par PIN
+
+En ligne :
+
+`POST /api/v1/auth/operator` (jeton d'appareil)
+
+```json
+{ "member_id": "…", "pin": "482915" }
+```
+
+→ `200` : jeton d'opérateur. Recalculer le vérificateur local de ce membre avec le PIN tapé.
+
+Erreurs (**403, pas 401** : ne pas rafraîchir le jeton ni renvoyer le PIN automatiquement) :
+
+| Code | Que faire |
+|---|---|
+| `403 PIN_INVALID` | « Code incorrect ». Si `details.retry_after_seconds` : afficher le compte à rebours |
+| `429 PIN_LOCKED` | attente en cours : compte à rebours (`Retry-After`) |
+| `403 PIN_BLOCKED` | 10 échecs. Propriétaire : « Code bloqué » → mot de passe → nouveau PIN (§ 5). Employé : « Demandez au propriétaire » |
+| `403 PIN_NOT_SET` | propriétaire : migration (§ 2) ; employé : activation (§ 6) |
+| `422 PIN_TOO_WEAK` | (choix d'un PIN) autre PIN |
+
+Barème du serveur, à reproduire localement hors ligne : aucune attente jusqu'à 4 échecs, puis 30 s, 1 min, 5 min, 15 min, 1 h, et blocage au 10e. Localement, décompter l'attente avec une **horloge monotone** ; après un redémarrage, réarmer le temps restant complet ; si l'heure recule, garder le maximum.
+
+Hors ligne : vérificateur `pin:<member_id>` présent **et** `credential_version` égale à celle connue → session locale. Sinon : « Connexion internet requise pour ce profil ».
+
+### 4. Jeton d'opérateur et limite de 12 h
+
+```json
+{
+  "access_token": "eyJ…",
+  "token_type": "bearer",
+  "expires_in": 900,
+  "operator_session_expires_at": "2026-12-04T21:15:00Z",
+  "member": { "id": "…", "display_name": "Awa", "role": "owner", "credential_version": 2, "pin_set": true },
+  "roster_version": 1
+}
+```
+
+- Utiliser ce jeton pour les requêtes tant que la session dure (il remplace le jeton d'appareil).
+- **Renouvellement** : `POST /auth/device/refresh` avec `{"device_refresh": "…", "operator_token": "<jeton d'opérateur en cours, même expiré>"}`. La réponse contient, en plus des champs habituels :
+  - `operator` : nouveau jeton d'opérateur (même session) ;
+  - ou `operator: null` et `operator_session_end_reason` : `expired` (12 h), `credential_changed` (PIN changé ou réinitialisé), `member_disabled`, `invalid` → retour à la saisie du PIN. Le jeton d'appareil et le nouveau `device_refresh` restent valables : **les enregistrer comme d'habitude**.
+- `401 OPERATOR_SESSION_EXPIRED` sur une route : 12 h dépassées, PIN changé ou réinitialisé, ou membre désactivé → saisie du PIN (pas de refresh).
+- Le `step_up_token` est lié au membre qui l'a obtenu : l'oublier au changement d'utilisateur (`403 STEP_UP_REQUIRED` sinon).
+- Localement : verrouillage après 5 min d'inactivité (le déverrouillage redemande le PIN **du même membre**) et fin de session à 12 h, mesurée avec l'horloge monotone (`elapsedRealtime`).
+- Ne jamais garder le PIN en mémoire après la vérification.
+
+### 5. Changer son PIN
+
+`PUT /api/v1/members/me/pin` (jeton d'opérateur ou d'appareil) :
+
+- avec le PIN actuel : `{"current_pin": "482915", "new_pin": "731604"}` (barème appliqué au PIN actuel) ;
+- **propriétaire qui a oublié son PIN ou l'a bloqué** : `{"new_pin": "731604"}` + `X-Step-Up-Token` (mot de passe).
+
+→ `200` : nouveau jeton d'opérateur, `credential_version` augmentée. Recalculer le vérificateur local. Sur les **autres** appareils, l'ancien vérificateur ne vaut plus dès qu'ils connaissent la nouvelle version (en ligne : la session est refusée au renouvellement, `credential_changed`).
+
+### 6. Employés (préparation des phases 7 et 8)
+
+- Le propriétaire obtient un **code d'activation** pour un employé : `POST /members/{id}/pin/reset` + `X-Step-Up-Token` → `{"member_id", "activation_code": "12345678", "expires_at"}`. **Afficher le code une seule fois** (valable 24 h) ; il efface l'éventuel ancien PIN de l'employé.
+- Sur un appareil enregistré et en ligne, l'employé choisit son profil, saisit le code puis son PIN (deux fois) : `POST /auth/activate` `{"member_id", "activation_code", "pin"}` → jeton d'opérateur. Créer son vérificateur local.
+- `403 ACTIVATION_INVALID` : code faux, expiré ou déjà utilisé ; après 5 codes faux il est effacé → demander un nouveau code au propriétaire.
+
+### 7. Règles de robustesse (copie dans l'app)
+
+Refuser avant l'envoi, avec les mêmes motifs que le serveur (`details.reason`) :
+
+- `repeated` : un seul chiffre (`000000`) ;
+- `sequence` : suite croissante ou décroissante de pas 1 (`012345`, `987654`) ;
+- `pattern` : `ABABAB`, `ABCABC`, `AABBCC`, `ABCCBA` ;
+- `common` : liste figée (copier `_COMMON` de `app/modules/members/pin_policy.py`) ;
+- `predictable_date` : date de l'année en cours ou précédente aux formats `JJMMAA`, `AAMMJJ`, `MMJJAA` ; `0101AA`, `3112AA`, `AA0101`, `AA1231`.
+
+Le serveur fait autorité (son horloge décide de « l'année en cours »). Conseiller, sans l'interdire, de ne pas utiliser sa date de naissance.
+
+### Recette suggérée (phase 4)
+
+1. Mettre à jour l'app hors ligne → l'ancien PIN à 4 chiffres ouvre toujours l'app.
+2. En ligne → mot de passe puis nouveau PIN à 6 chiffres ; l'ancien est refusé ensuite.
+3. Hors ligne → le nouveau PIN ouvre l'app (vérificateur local).
+4. 5 PIN faux en ligne → compte à rebours de 30 s ; 10 → bloqué ; mot de passe → nouveau PIN.
+5. Laisser une session ouverte plus de 12 h → retour à la saisie du PIN, même en avançant ou reculant l'heure du téléphone.
+6. Changer le PIN sur l'appareil A → sur B, l'ancien PIN n'ouvre plus de session en ligne.

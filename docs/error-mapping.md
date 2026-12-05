@@ -73,6 +73,22 @@ Map these `code` + `detail` combinations to French UI messages on the frontend.
 
 ---
 
+### PIN et sessions d'opérateur (`/api/v1/auth/operator`, `/auth/activate`, `/members/*`, ADR-0020)
+
+| Error | Code | Field | Notes |
+|-------|------|-------|-------|
+| `Invalid PIN.` | `PIN_INVALID` | — | 403. Wrong PIN, or unknown/disabled member. `details.retry_after_seconds` when a wait starts |
+| `PIN temporarily locked. Try again later.` | `PIN_LOCKED` | — | 429, `Retry-After` header and `details.retry_after_seconds` |
+| `PIN blocked. It must be reset.` | `PIN_BLOCKED` | — | 403 after 10 failures. Employee: owner resets; owner: `PUT /members/me/pin` with step-up |
+| `This member has no PIN yet.` | `PIN_NOT_SET` | — | 403. Owner: initialize; employee: activation code |
+| `PIN already set.` | `PIN_ALREADY_SET` | — | 409, `POST /members/me/pin/initialize` |
+| `PIN too weak.` | `PIN_TOO_WEAK` | `pin` | 422, `details.reason`: `repeated`, `sequence`, `pattern`, `common`, `predictable_date` |
+| `Invalid or expired activation code.` | `ACTIVATION_INVALID` | — | 403. Wrong, expired, used, or erased after 5 failures |
+| `Only the store owner can do this.` | `OWNER_REQUIRED` | — | 403 |
+| `Operator session expired. Enter the PIN again.` | `OPERATOR_SESSION_EXPIRED` | — | 401 on any protected route, 12 h after the PIN. Do not refresh: ask the PIN |
+
+---
+
 ### Devices Module (`/api/v1/devices*`)
 
 | Error | Code | Field | Notes |

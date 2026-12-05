@@ -93,6 +93,15 @@ class StepUpRequiredError(ForbiddenError):
         super().__init__("Step-up authentication required.")
 
 
+class OperatorSessionExpiredError(UnauthorizedError):
+    """Session d'opérateur au-delà de sa durée maximale (12 h, TD-8) : ressaisir le PIN."""
+
+    code = "OPERATOR_SESSION_EXPIRED"
+
+    def __init__(self) -> None:
+        super().__init__("Operator session expired. Enter the PIN again.")
+
+
 class StoreSuspendedError(ForbiddenError):
     """La boutique est suspendue par la plateforme."""
 
@@ -150,6 +159,17 @@ class TooManyRequestsError(AppError):
     def __init__(self, retry_after: int) -> None:
         self.retry_after = retry_after
         super().__init__("Too many requests. Try again later.")
+
+
+class PinLockedError(TooManyRequestsError):
+    """PIN temporairement bloqué après plusieurs échecs (barème, ADR-0020)."""
+
+    code = "PIN_LOCKED"
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(retry_after)
+        self.message = "PIN temporarily locked. Try again later."
+        self.details = {"retry_after_seconds": str(retry_after)}
 
 
 # Préfixes de `loc` ajoutés par FastAPI pour situer le champ dans la requête.
