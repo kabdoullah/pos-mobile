@@ -13,6 +13,7 @@ Références : ADR-0019 (`docs/adr/0019-membres-appareils-operateurs.md`), ADR-0
 | 3 — Appareils enregistrés | livré | Enregistrement, secret rotatif, `DEVICE_REVOKED`, écran « Appareils », step-up |
 | 4 — PIN par membre, sessions d'opérateur | livré | PIN à 6 chiffres vérifié par le serveur, vérificateur local par membre, migration du PIN du propriétaire, session de 12 h au plus |
 | 5 — Rôles et permissions | livré | Afficher l'interface selon `member.permissions` ; `403 PERMISSION_DENIED` → recharger le profil |
+| 6a — Auteur des opérations | livré (staging) | Enveloppe `author` et `device_seq` sur chaque opération, en-têtes de contact, `min_next_seq`, écran « Opérations refusées », ventes du caissier |
 
 ---
 
@@ -354,6 +355,7 @@ La garder en cache avec le profil (hors ligne, l'app applique la dernière liste
 | `catalog.edit` | créer, modifier, supprimer un produit ou une catégorie, import |
 | `sales.create` | encaisser |
 | `sales.view_all` | historique des ventes, détail, réimpression du reçu, résumé du jour |
+| `sales.view_own` | ses ventes du jour (historique, détail, reçu, résumé) — phase 6a |
 | `returns.create` | retours |
 | `cash.open`, `cash.close` | ouvrir, fermer la caisse |
 | `cash.movement` | entrées et sorties d'espèces |
@@ -367,7 +369,7 @@ La garder en cache avec le profil (hors ligne, l'app applique la dernière liste
 | `account.manage` | profil du compte, e-mail |
 | `store.delete` | supprimer le compte |
 
-Le caissier n'a pas encore accès à ses propres ventes ni à sa session de caisse passée : ce sera la phase 6. En attendant, masquer l'historique pour lui.
+Depuis la phase 6a, le caissier (`sales.view_own` sans `sales.view_all`) voit ses ventes du jour ; l'historique des sessions de caisse reste réservé à `cash.view` (sa session en cours : `GET /cash-sessions/active`).
 
 ### 3. `403 PERMISSION_DENIED`
 
@@ -389,3 +391,88 @@ Inchangé : un ancien jeton est celui du propriétaire, il a toutes les permissi
 1. Propriétaire : tous les écrans restent accessibles.
 2. Gérant et caissier (après la phase 7, ou créés en base sur le staging) : les écrans sans permission sont masqués ; un appel forcé reçoit `403 PERMISSION_DENIED` sans déconnexion.
 3. Changer le rôle d'un membre côté serveur : au `403` suivant, l'app recharge le profil et met l'interface à jour.
+
+---
+
+## Phase 6a — Auteur des opérations
+
+### Principe
+
+Chaque opération dit **qui** l'a faite et **sur quel appareil**, figé au moment de sa création, même hors ligne. La file de synchronisation **ne dépend plus de l'opérateur connecté** : changer d'opérateur ne la vide pas, ne la filtre pas et ne la réécrit pas. Le serveur vérifie la permission de l'**expéditeur** (le jeton de la requête) **et** celle de l'**auteur** de chaque opération.
+
+**Envoyer la file avec le jeton d'appareil** (celui de `/auth/device/refresh`, sans session d'opérateur), pas avec le jeton d'opérateur : un caissier connecté ne peut pas envoyer un retour ou un mouvement de caisse, même fait plus tôt par le gérant (403 `PERMISSION_DENIED` pour toute la requête). Les actions faites en ligne par l'opérateur utilisent son jeton d'opérateur.
+
+### 1. Compteur `device_seq`
+
+- Table Drift `device_state(device_id, next_seq)`, **jamais effacée** par `wipeBusinessData`.
+- À chaque création d'opération (vente, retour, ouverture, mouvement, clôture de caisse), dans la même transaction Drift : `seq = next_seq`, puis `next_seq = seq + 1`. Premier `seq` : 1. Strictement croissant, indépendant de l'heure du téléphone.
+- Nouvel enregistrement d'appareil (nouveau `device_id`) : nouvel espace de séquences.
+- Le serveur renvoie `min_next_seq` à chaque contact (§3) : garder `next_seq = max(next_seq, min_next_seq)`. Cela protège d'un effacement local accidentel.
+
+### 2. Enveloppe `author`
+
+Ajoutée aux tables locales et à la charge utile JSON de `POST /sync/sales`, `POST /sync/returns`, `POST /sales`, `POST /cash-sessions`, `POST /cash-sessions/{id}/movements` et `POST /cash-sessions/{id}/close` :
+
+```json
+"author": {
+  "member_id": "…",          // opérateur de la session au moment de la création
+  "device_id": "…",          // store_devices.id de l'enregistrement courant
+  "device_seq": 42,          // 1 ≤ seq < 2^53
+  "auth_level": "server"     // "server" : session ouverte par POST /auth/operator (ou activate) ; "device" : PIN vérifié localement, hors ligne
+}
+```
+
+- `created_at` reste l'horloge du téléphone, **informatif** (affichage, reçus).
+- Une opération déjà en file avant la mise à jour de l'app n'a pas d'enveloppe : l'envoyer telle quelle. Le serveur l'accepte si la boutique n'a qu'un membre actif ; sinon il répond **426 `UPGRADE_REQUIRED`** pour tout le lot. Dans une boutique avec employés, une app à jour envoie donc toujours `author`.
+
+### 3. En-têtes de contact et `min_next_seq`
+
+Sur `/sync/*` (y compris `GET /sync/changes`), `/cash-sessions*`, `POST /sales` et `POST /auth/device/refresh`, envoyer :
+
+- `X-Device-Seq-Head` : dernière séquence **allouée** (`next_seq - 1`, 0 si aucune) ;
+- `X-Roster-Version` : `roster_version` des membres **appliquée** localement (après avoir effacé les vérificateurs des membres désactivés, terminé la session concernée et mis à jour les permissions en cache — jamais avant).
+
+Réponse : en-tête `X-Min-Next-Seq` (et champ `min_next_seq` de `/auth/device/refresh`). Valeurs négatives ou ≥ 2^53 : 422.
+
+### 4. Ordre au retour du réseau
+
+1. `POST /auth/device/refresh` (avec les en-têtes) ;
+2. appliquer immédiatement le delta des membres reçu (phase 7) ;
+3. pousser la file **dans l'ordre de `device_seq`** : la caisse doit arriver dans l'ordre ouverture → mouvements → clôture, le serveur ne réordonne pas ; les ventes avant leurs retours ;
+4. `GET /sync/changes`.
+
+### 5. Refus définitifs : écran « Opérations refusées »
+
+Dans les réponses de lot, un statut **`rejected`** (désormais aussi pour les ventes) avec `error_code` :
+
+| `error_code` | Cause |
+|---|---|
+| `device_mismatch` | `author.device_id` n'est ni cet appareil ni un ancien enregistrement de la même installation |
+| `member_not_in_store` | auteur inconnu dans la boutique |
+| `member_disabled` | auteur désactivé |
+| `permission_denied` | le rôle de l'auteur n'a pas la permission (ex. retour d'un caissier) |
+| `plan_required`, `sale_not_found`, `quantity_exceeded`, … | inchangés (retours) |
+
+- Ne **jamais** renvoyer une opération `rejected` : la retirer de la file et la placer dans « Opérations refusées » (visible du propriétaire, avec le motif).
+- `failed` reste réessayable.
+- Routes directes (`POST /sales`, caisse) : 403 avec les codes `DEVICE_MISMATCH`, `MEMBER_NOT_IN_STORE`, `MEMBER_DISABLED`, `PERMISSION_DENIED` (`details.permission`), voir `docs/error-mapping.md`.
+- Un renvoi d'une opération déjà enregistrée n'est jamais refusé (`already_exists`).
+
+### 6. Ce que l'app peut afficher
+
+- Ventes, retours, mouvements : `performed_by_member_id`, `attribution_status` (`verified`, `legacy` ; `offline_window` arrive en phase 6b). Sessions de caisse : `opened_by_member_id`, `closed_by_member_id`.
+- Le reçu PDF du serveur imprime le nom de l'**employé** vendeur ; pour le propriétaire, le nom du compte comme avant. Le reçu Bluetooth de l'app doit suivre la même règle (nom du membre de l'enveloppe, sauf propriétaire).
+- Caissier : `GET /sales`, `/sales/today/summary`, `/sales/{id}`, `/sales/{id}/receipt` ne portent que sur **ses ventes du jour** (une autre vente : 404). Afficher « Mes ventes du jour ».
+
+### 7. Ce qui arrive en phase 6b
+
+Classement des opérations faites hors ligne par un membre désactivé ou sur un appareil révoqué : acceptées et signalées (`offline_window`) tant que l'appareil ne savait pas, refusées ensuite. Les en-têtes de contact de la 6a en sont la base : les envoyer dès maintenant.
+
+### Recette suggérée (phase 6a)
+
+1. Boutique à un seul membre, ancienne app : les ventes passent (`attribution_status: legacy`).
+2. App à jour : chaque vente porte `author` ; `GET /sales/{id}` renvoie `performed_by_member_id` et `verified`.
+3. Changer d'opérateur avec des ventes en file : la file part intacte, chaque vente garde son auteur.
+4. File envoyée avec le jeton d'appareil : un retour fait par le gérant est `created` ; un retour au nom d'un caissier est `rejected`, `permission_denied`, visible dans « Opérations refusées ».
+5. Effacer les données locales puis se reconnecter : `next_seq` repart de `min_next_seq`.
+6. Caissier : l'historique n'affiche que ses ventes du jour.

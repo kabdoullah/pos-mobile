@@ -7,7 +7,13 @@ from uuid import UUID
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import PlanRequiredError
+from app.core.attribution import Actor
+from app.core.exceptions import (
+    AttributionRejectedError,
+    PermissionDeniedError,
+    PlanRequiredError,
+    UpgradeRequiredError,
+)
 from app.core.pagination import decode_cursor, encode_cursor
 from app.modules.cash_register.service import CashSessionService
 from app.modules.catalog.models import Category, Product
@@ -97,13 +103,20 @@ class SyncService:
         )
 
     async def sync_sales_batch(
-        self, store_id: UUID, payload: SalesBatchSyncRequest, user_id: UUID | None = None
+        self,
+        store_id: UUID,
+        payload: SalesBatchSyncRequest,
+        user_id: UUID | None = None,
+        *,
+        actor: Actor | None = None,
     ) -> SalesBatchSyncResponse:
         """Sync best-effort d'un lot de ventes.
 
         Chaque vente (contrôle de sa session de caisse compris) est traitée
         dans son propre SAVEPOINT pour que l'échec d'une vente n'annule pas
-        les autres.
+        les autres. Un auteur refusé (phase 6) est définitif : `rejected` avec
+        un code. Une vente sans auteur dans une boutique à plusieurs membres
+        fait échouer tout le lot (426 UPGRADE_REQUIRED).
         """
         results: list[SaleSyncResult] = []
         for sale_payload in payload.sales:
@@ -112,7 +125,7 @@ class SyncService:
                     if await self._cash_session_missing(sale_payload.cash_session_id):
                         raise _CashSessionNotFoundError
                     sale, was_created = await self.sale_service.create_sale(
-                        store_id, sale_payload, user_id
+                        store_id, sale_payload, user_id, actor=actor
                     )
                 status = (
                     SaleSyncResultStatus.created
@@ -121,6 +134,18 @@ class SyncService:
                 )
                 results.append(
                     SaleSyncResult(id=sale.id, status=status, receipt_number=sale.receipt_number)
+                )
+            except UpgradeRequiredError:
+                raise
+            except (AttributionRejectedError, PermissionDeniedError) as exc:
+                logger.info("sale_sync_rejected", sale_id=str(sale_payload.id), code=exc.code)
+                results.append(
+                    SaleSyncResult(
+                        id=sale_payload.id,
+                        status=SaleSyncResultStatus.rejected,
+                        error_code=exc.code.lower(),
+                        error=exc.message,
+                    )
                 )
             except _CashSessionNotFoundError:
                 logger.info("sale_sync_failed_unknown_cash_session", sale_id=str(sale_payload.id))
@@ -147,7 +172,12 @@ class SyncService:
         return SalesBatchSyncResponse(processed=len(results), results=results)
 
     async def sync_returns_batch(
-        self, store_id: UUID, payload: ReturnsBatchSyncRequest, user_id: UUID | None = None
+        self,
+        store_id: UUID,
+        payload: ReturnsBatchSyncRequest,
+        user_id: UUID | None = None,
+        *,
+        actor: Actor | None = None,
     ) -> ReturnsBatchSyncResponse:
         """Sync best-effort d'un lot de retours (ADR-0010).
 
@@ -165,7 +195,7 @@ class SyncService:
                     if await self._cash_session_missing(return_payload.cash_session_id):
                         raise _CashSessionNotFoundError
                     sale_return, was_created = await self.return_service.create_return(
-                        store_id, return_payload, user_id
+                        store_id, return_payload, user_id, actor=actor
                     )
                 results.append(
                     ReturnSyncResult(
@@ -174,6 +204,18 @@ class SyncService:
                         if was_created
                         else ReturnSyncResultStatus.already_exists,
                         return_number=sale_return.return_number,
+                    )
+                )
+            except UpgradeRequiredError:
+                raise
+            except (AttributionRejectedError, PermissionDeniedError) as exc:
+                logger.info("return_sync_rejected", return_id=str(return_payload.id), code=exc.code)
+                results.append(
+                    ReturnSyncResult(
+                        id=return_payload.id,
+                        status=ReturnSyncResultStatus.rejected,
+                        error_code=exc.code.lower(),
+                        error=exc.message,
                     )
                 )
             except _CashSessionNotFoundError:

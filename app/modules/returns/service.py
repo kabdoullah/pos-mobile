@@ -6,7 +6,10 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.attribution import Actor, operation_columns
 from app.core.exceptions import NotFoundError
+from app.core.permissions import Permission
+from app.modules.attribution.service import AttributionService
 from app.modules.catalog.service import ProductService
 from app.modules.inventory.service import InventoryService
 from app.modules.returns.exceptions import ReturnRejectedError, ReturnRejectionCode
@@ -28,7 +31,12 @@ class ReturnService:
         self.inventory_service = InventoryService(db)
 
     async def create_return(
-        self, store_id: UUID, payload: SaleReturnCreate, user_id: UUID | None = None
+        self,
+        store_id: UUID,
+        payload: SaleReturnCreate,
+        user_id: UUID | None = None,
+        *,
+        actor: Actor | None = None,
     ) -> tuple[SaleReturn, bool]:
         """Enregistre un retour de manière idempotente et atomique.
 
@@ -36,10 +44,18 @@ class ReturnService:
         La vente est verrouillée pendant la transaction : deux retours concurrents
         d'une même vente sont sérialisés, le second voit les quantités du premier.
         Lève ReturnRejectedError si le retour ne pourra jamais être accepté.
+        Avec `actor`, l'auteur est contrôlé après l'idempotence (§9.5).
         """
         existing = await self.repo.get_by_id(payload.id)
         if existing is not None:
             return existing, False
+        author = (
+            await AttributionService(self.db).resolve(
+                actor, payload.author, Permission.RETURNS_CREATE
+            )
+            if actor is not None
+            else None
+        )
 
         sale = await self.sale_service.get_sale_for_update(payload.sale_id)
         if sale is None:
@@ -111,9 +127,12 @@ class ReturnService:
             created_by=user_id,
             cash_session_id=payload.cash_session_id,
             items=lines,
+            **operation_columns(author),
         )
         created = await self.repo.create(sale_return)
-        await self.inventory_service.record_return_movements(store_id, created.id, restock, user_id)
+        await self.inventory_service.record_return_movements(
+            store_id, created.id, restock, user_id, author
+        )
         return created, True
 
     async def _is_active(self, product_id: UUID | None, store_id: UUID) -> bool:

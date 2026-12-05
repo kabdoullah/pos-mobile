@@ -7,6 +7,7 @@ from fastapi import Depends, Header, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.attribution import Actor
 from app.core.db import get_db, set_store_context
 from app.core.exceptions import (
     DeviceRevokedError,
@@ -68,15 +69,18 @@ async def _load_account_role(request: Request, db: AsyncSession, user_id: UUID) 
     if store_id is None:
         return
     await set_store_context(db, store_id)
-    request.state.member_role = (
+    row = (
         await db.execute(
             text(
-                "SELECT role FROM store_members "
+                "SELECT id, role FROM store_members "
                 "WHERE user_id = :uid AND store_id = :sid AND is_active"
             ),
             {"uid": user_id, "sid": store_id},
         )
-    ).scalar_one_or_none()
+    ).one_or_none()
+    if row is not None:
+        request.state.member_role = row[1]
+        await _set_actor(request, db, row[0])
 
 
 async def _assert_device_and_operator(
@@ -112,7 +116,19 @@ async def _assert_device_and_operator(
         not row[1] or row[2] != getattr(request.state, "operator_credential_version", None)
     ):
         raise OperatorSessionExpiredError
-    request.state.member_role = row[3] if row[1] else None
+    if row[1]:
+        request.state.member_role = row[3]
+        await _set_actor(request, db, request.state.member_id)
+
+
+async def _set_actor(request: Request, db: AsyncSession, member_id: UUID) -> None:
+    """Membre actif qui fait la requête (phase 6).
+
+    Posé aussi dans la transaction (app.actor_member_id) : le trigger de
+    products et categories y lit le dernier auteur (updated_by_member_id).
+    """
+    request.state.actor_member_id = member_id
+    await db.execute(text(f"SET LOCAL app.actor_member_id = '{UUID(str(member_id))}'"))
 
 
 async def get_current_store_id(
@@ -139,6 +155,21 @@ def get_current_device_id(request: Request) -> UUID | None:
     """
     device_id: UUID | None = getattr(request.state, "device_id", None)
     return device_id
+
+
+async def get_current_actor(
+    request: Request,
+    user_id: Annotated[UUID, Depends(get_current_user_id)],
+    store_id: Annotated[UUID, Depends(get_current_store_id)],
+) -> Actor:
+    """Auteur de la requête : compte, boutique, appareil et membre actif (phase 6)."""
+    return Actor(
+        user_id=user_id,
+        store_id=store_id,
+        device_id=getattr(request.state, "device_id", None),
+        member_id=getattr(request.state, "actor_member_id", None),
+        role=getattr(request.state, "member_role", None),
+    )
 
 
 def get_current_member_id(
@@ -206,4 +237,5 @@ CurrentUserId = Annotated[UUID, Depends(get_current_user_id)]
 CurrentStoreId = Annotated[UUID, Depends(get_current_store_id)]
 CurrentDeviceId = Annotated[UUID | None, Depends(get_current_device_id)]
 CurrentMemberId = Annotated[UUID, Depends(get_current_member_id)]
+CurrentActor = Annotated[Actor, Depends(get_current_actor)]
 StepUp = Annotated[None, Depends(require_step_up)]

@@ -73,6 +73,9 @@ class TokenResponse(BaseModel):
     # l'app redemande alors le PIN.
     operator: OperatorTokenResponse | None = None
     operator_session_end_reason: str | None = None
+    # Renouvellement d'appareil (phase 6, §9.2) : séquence minimale de la
+    # prochaine opération. L'app garde max(sa valeur, min_next_seq).
+    min_next_seq: int | None = None
 
 
 class StepUpRequest(BaseModel):

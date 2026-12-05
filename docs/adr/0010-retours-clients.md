@@ -104,3 +104,7 @@ Rejetés pour la v1 : sans intégration de paiement, le système ne constate ni 
 - Intégration d'une API de paiement (remboursement mobile money automatique) : statuts de remboursement réels.
 - Conflits hors ligne fréquents : envisager le mode en ligne obligatoire pour les retours.
 - Besoin d'annuler un retour : contrepassation traçable.
+
+## Amendement — 5 décembre 2026 (ADR-0019, phase 6a)
+
+Un retour porte l'enveloppe d'auteur (ADR-0003, amendement du 5 décembre 2026). `returns.create` est exigé de l'expéditeur (route, 403) **et** de l'auteur de chaque retour (`rejected`, `permission_denied`). Un caissier ne peut donc ni créer un retour, ni en envoyer un au nom du gérant ; la file qui contient un retour du gérant part avec le jeton d'appareil.

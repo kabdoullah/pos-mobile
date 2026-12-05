@@ -84,6 +84,11 @@ class StockMovement(Base):
         nullable=True,
     )
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Auteur (phase 6) : celui de la vente, du retour ou de l'ajustement.
+    performed_by_member_id: Mapped[UUID | None] = mapped_column(
+        SQLUUID(as_uuid=True), nullable=True
+    )
+    device_id: Mapped[UUID | None] = mapped_column(SQLUUID(as_uuid=True), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
