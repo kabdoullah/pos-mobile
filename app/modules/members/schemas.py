@@ -5,7 +5,7 @@ from enum import StrEnum
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.core.permissions import Permission, Role
 from app.modules.members.pin_policy import PIN_PATTERN
@@ -108,3 +108,67 @@ class ActivationCodeResponse(BaseModel):
     member_id: UUID
     activation_code: str
     expires_at: datetime
+
+
+# Nom d'un membre : 1 à 80 caractères après suppression des espaces.
+MemberName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+
+
+class EmployeeRole(StrEnum):
+    """Rôles attribuables par le propriétaire (il n'y a qu'un propriétaire)."""
+
+    MANAGER = "manager"
+    CASHIER = "cashier"
+
+
+class MemberCreate(BaseModel):
+    """Nouvel employé : nom et rôle. Il s'active avec le code renvoyé (TD-1)."""
+
+    display_name: MemberName
+    role: EmployeeRole
+
+
+class MemberUpdate(BaseModel):
+    """Modification d'un employé : champs absents inchangés."""
+
+    display_name: MemberName | None = None
+    role: EmployeeRole | None = None
+    is_active: bool | None = None
+
+
+class MemberSummary(BaseModel):
+    """Membre de la boutique, pour le propriétaire et le delta des appareils.
+
+    Aucun haché, aucun code d'activation.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    display_name: str
+    role: MemberRole
+    is_active: bool
+    disabled_reason: MemberDisabledReason | None
+    disabled_at: datetime | None
+    activated_at: datetime | None
+    pin_set: bool
+    # L'app efface le vérificateur local d'un membre si cette version change.
+    credential_version: int
+    # Version de la liste à laquelle ce membre a changé pour la dernière fois.
+    roster_version: int
+    created_at: datetime
+
+
+class MemberCreatedResponse(BaseModel):
+    """Employé créé et son code d'activation (affiché une seule fois)."""
+
+    member: MemberSummary
+    activation_code: str
+    expires_at: datetime
+
+
+class RosterDelta(BaseModel):
+    """Membres changés depuis la version annoncée par l'appareil (tous sans version)."""
+
+    roster_version: int
+    members: list[MemberSummary]

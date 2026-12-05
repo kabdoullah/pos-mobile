@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 from app.modules.catalog.schemas import CategoryResponse, ProductResponse
+from app.modules.members.schemas import RosterDelta
 from app.modules.returns.schemas import SaleReturnCreate, SaleReturnResponse
 from app.modules.sales.schemas import SaleCreate, SaleResponse
 
@@ -146,6 +147,9 @@ class SyncChangesResponse(BaseModel):
     sales: list[SaleResponse]
     # ADR-0010. Par défaut vide : compatible avec les clients qui l'ignorent.
     returns: list[SaleReturnResponse] = []
+    # Phase 7 : membres changés depuis X-Roster-Version, sur la première page
+    # seulement (sans cursor) ; None sur les pages suivantes.
+    roster: RosterDelta | None = None
     next_cursor: str | None = None
     has_more: bool
     server_time: datetime

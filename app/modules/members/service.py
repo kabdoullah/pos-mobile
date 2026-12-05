@@ -2,17 +2,19 @@
 
 Phase 2 de Ma Caisse Business : chaque boutique a son membre propriétaire et
 la boutique d'un compte se résout par son appartenance. Phase 4 : PIN des
-membres et sessions d'opérateur (ADR-0020). La gestion des employés arrive en
-phase 7.
+membres et sessions d'opérateur (ADR-0020). Phase 7 : gestion des employés
+par le propriétaire et delta de la liste des membres pour les appareils.
 """
 
 import hashlib
 import hmac
 import secrets
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -36,6 +38,10 @@ from app.modules.attribution.service import AttributionService
 from app.modules.members import schemas
 from app.modules.members.exceptions import (
     ActivationInvalidError,
+    DevicesOutdatedError,
+    MemberNameTakenError,
+    OwnerNotEditableError,
+    OwnerPinMigrationRequiredError,
     PinAlreadySetError,
     PinBlockedError,
     PinInvalidError,
@@ -45,6 +51,8 @@ from app.modules.members.exceptions import (
 from app.modules.members.models import StoreMember
 from app.modules.members.pin_policy import pin_weakness
 from app.modules.members.repository import MemberRepository
+from app.modules.subscriptions.plans import Feature
+from app.modules.subscriptions.service import SubscriptionService
 
 
 class MemberService:
@@ -121,6 +129,179 @@ class MemberService:
             await self.repo.update_display_name(
                 member, schemas.owner_display_name(user_display_name)
             )
+
+    # --- Gestion des employés (phase 7, propriétaire) ------------------------------
+
+    async def list_members(self) -> list[schemas.MemberSummary]:
+        """Tous les membres de la boutique, désactivés compris."""
+        return [member_summary(m) for m in await self.repo.list_all()]
+
+    async def roster_delta(self, store_id: UUID, since: int | None) -> schemas.RosterDelta:
+        """Membres changés depuis la version `since` annoncée par l'appareil (§7.3)."""
+        version = await self.repo.roster_version(store_id)
+        members = (
+            [] if since is not None and since >= version else await self.repo.changed_since(since)
+        )
+        return schemas.RosterDelta(
+            roster_version=version, members=[member_summary(m) for m in members]
+        )
+
+    async def create_employee(
+        self,
+        store_id: UUID,
+        owner_member_id: UUID,
+        device_id: UUID | None,
+        payload: schemas.MemberCreate,
+    ) -> schemas.MemberCreatedResponse:
+        """Crée un employé (sans PIN) et son code d'activation de 24 h (TD-1).
+
+        Refus : formule sans employés (PLAN_REQUIRED), PIN du propriétaire
+        absent (RC-1), appareil trop ancien (§9.7), homonyme actif.
+        """
+        await SubscriptionService(self.db).require(store_id, Feature.employees)
+        if not await self.repo.owner_has_pin():
+            raise OwnerPinMigrationRequiredError
+        await self._require_devices_up_to_date()
+        version = await self.repo.bump_roster_version(store_id)
+        member = StoreMember(
+            store_id=store_id,
+            display_name=payload.display_name,
+            role=payload.role.value,
+            roster_version=version,
+            created_by_member_id=owner_member_id,
+        )
+        code, expires_at = _new_activation(member)
+        await self._save(lambda: self.repo.create(member))
+        await ActivityService(self.db).record(
+            store_id,
+            ActivityEvent.MEMBER_CREATED,
+            actor_member_id=owner_member_id,
+            target_member_id=member.id,
+            device_id=device_id,
+            details={"role": member.role},
+        )
+        return schemas.MemberCreatedResponse(
+            member=member_summary(member), activation_code=code, expires_at=expires_at
+        )
+
+    async def update_employee(
+        self,
+        store_id: UUID,
+        owner_member_id: UUID,
+        device_id: UUID | None,
+        target_id: UUID,
+        payload: schemas.MemberUpdate,
+    ) -> schemas.MemberSummary:
+        """Renomme, change le rôle, désactive ou réactive un employé.
+
+        Une désactivation reste possible sans la formule Business (par exemple
+        pour passer un membre de `plan_downgrade` à `manual`) ; le reste
+        l'exige. Chaque modification effective incrémente une fois la version
+        de la liste et est journalisée.
+        """
+        member = await self.repo.get_by_id(target_id, for_update=True)
+        if member is None:
+            raise NotFoundError("Member not found.")
+        if member.role == schemas.MemberRole.OWNER.value:
+            raise OwnerNotEditableError
+
+        events: list[tuple[ActivityEvent, dict[str, Any]]] = []
+        name = payload.display_name
+        if name is not None and name != member.display_name:
+            events.append((ActivityEvent.MEMBER_RENAMED, {}))
+        role = payload.role.value if payload.role is not None else None
+        if role is not None and role != member.role:
+            events.append((ActivityEvent.MEMBER_ROLE_CHANGED, {"from": member.role, "to": role}))
+        disable = payload.is_active is False and (
+            member.is_active or member.disabled_reason != schemas.MemberDisabledReason.MANUAL
+        )
+        reactivate = payload.is_active is True and not member.is_active
+        if not events and not disable and not reactivate:
+            return member_summary(member)
+        if events or reactivate:
+            await SubscriptionService(self.db).require(store_id, Feature.employees)
+        if reactivate:
+            await self._require_devices_up_to_date()
+
+        version = await self.repo.bump_roster_version(store_id)
+        member.roster_version = version
+        if name is not None:
+            member.display_name = name
+        if role is not None:
+            member.role = role
+        if disable:
+            events.append((ActivityEvent.MEMBER_DISABLED, {"from": member.disabled_reason}))
+            member.disabled_at = member.disabled_at or datetime.now(UTC)
+            member.disabled_roster_version = member.disabled_roster_version or version
+            member.disabled_reason = schemas.MemberDisabledReason.MANUAL.value
+            member.disabled_by_member_id = owner_member_id
+            member.is_active = False
+            PinService._clear_activation(member)
+        if reactivate:
+            events.append((ActivityEvent.MEMBER_REACTIVATED, {}))
+            member.is_active = True
+            member.disabled_at = None
+            member.disabled_roster_version = None
+            member.disabled_reason = None
+            member.disabled_by_member_id = None
+        await self._save(self.repo.flush)
+        activity = ActivityService(self.db)
+        for event, details in events:
+            await activity.record(
+                store_id,
+                event,
+                actor_member_id=owner_member_id,
+                target_member_id=member.id,
+                device_id=device_id,
+                details={k: v for k, v in details.items() if v is not None},
+            )
+        return member_summary(member)
+
+    async def _require_devices_up_to_date(self) -> None:
+        if settings.members_min_app_build == 0:
+            return
+        outdated = await self.repo.outdated_device_count(settings.members_min_app_build)
+        if outdated:
+            raise DevicesOutdatedError(outdated)
+
+    async def _save(self, write: Callable[[], Awaitable[object]]) -> None:
+        """Écrit dans un savepoint : un homonyme actif devient MEMBER_NAME_TAKEN."""
+        try:
+            async with self.db.begin_nested():
+                await write()
+        except IntegrityError as exc:
+            if "uq_store_members_active_name" in str(exc.orig):
+                raise MemberNameTakenError from exc
+            raise
+
+
+def member_summary(member: StoreMember) -> schemas.MemberSummary:
+    """Vue d'un membre sans aucun secret (haché du PIN, code d'activation)."""
+    return schemas.MemberSummary(
+        id=member.id,
+        display_name=member.display_name,
+        role=schemas.MemberRole(member.role),
+        is_active=member.is_active,
+        disabled_reason=member.disabled_reason,
+        disabled_at=member.disabled_at,
+        activated_at=member.activated_at,
+        pin_set=member.pin_hash is not None,
+        credential_version=member.credential_version,
+        roster_version=member.roster_version,
+        created_at=member.created_at,
+    )
+
+
+def _new_activation(member: StoreMember) -> tuple[str, datetime]:
+    """Code d'activation à 8 chiffres, valable 24 h, stocké haché (TD-1)."""
+    if member.id is None:
+        member.id = uuid4()
+    code = f"{secrets.randbelow(10**8):08d}"
+    expires_at = datetime.now(UTC) + timedelta(hours=settings.activation_code_ttl_hours)
+    member.activation_code_hash = _code_hash(member.id, code)
+    member.activation_expires_at = expires_at
+    member.activation_failed_count = 0
+    return code, expires_at
 
 
 # Barème progressif (§6.5) : attente imposée après N échecs consécutifs ; au-delà
@@ -339,15 +520,11 @@ class PinService:
         if target.role == schemas.MemberRole.OWNER.value:
             raise ValidationError("Use PUT /members/me/pin to change the owner's PIN.")
 
-        code = f"{secrets.randbelow(10**8):08d}"
-        expires_at = datetime.now(UTC) + timedelta(hours=settings.activation_code_ttl_hours)
+        code, expires_at = _new_activation(target)
         target.pin_hash = None
         target.credential_version += 1
         target.pin_failed_count = 0
         target.pin_locked_until = None
-        target.activation_code_hash = _code_hash(target.id, code)
-        target.activation_expires_at = expires_at
-        target.activation_failed_count = 0
         target.roster_version = await self.repo.bump_roster_version(store_id)
         await self.repo.flush()
         await self.activity.record(

@@ -8,7 +8,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, fie
 
 from app.core.validators import validate_mobile_number
 from app.modules.devices.schemas import DeviceInfo
-from app.modules.members.schemas import OperatorTokenResponse
+from app.modules.members.schemas import OperatorTokenResponse, RosterDelta
 
 # Stocké en minuscules (contrainte chk_users_email_lowercase) : EmailStr ne met
 # en minuscules que le domaine, et les claviers mobiles capitalisent la 1re lettre.
@@ -76,6 +76,10 @@ class TokenResponse(BaseModel):
     # Renouvellement d'appareil (phase 6, §9.2) : séquence minimale de la
     # prochaine opération. L'app garde max(sa valeur, min_next_seq).
     min_next_seq: int | None = None
+    # Renouvellement d'appareil (phase 7, §7.3) : membres changés depuis la
+    # version X-Roster-Version annoncée (tous sans en-tête). À appliquer AVANT
+    # de pousser la file : un membre désactivé n'opère plus.
+    roster: RosterDelta | None = None
 
 
 class StepUpRequest(BaseModel):

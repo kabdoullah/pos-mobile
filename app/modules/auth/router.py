@@ -163,7 +163,11 @@ async def device_refresh(
     la réponse porte `min_next_seq`.
     """
     return await service.device_refresh(
-        payload.device_refresh, payload.operator_token, x_device_seq_head, x_roster_version
+        payload.device_refresh,
+        payload.operator_token,
+        x_device_seq_head,
+        x_roster_version,
+        payload.app_build,
     )
 
 

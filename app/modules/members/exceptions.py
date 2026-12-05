@@ -61,3 +61,42 @@ class ActivationInvalidError(ForbiddenError):
 
     def __init__(self) -> None:
         super().__init__("Invalid or expired activation code.")
+
+
+class OwnerPinMigrationRequiredError(ConflictError):
+    """Création d'un employé refusée : le propriétaire n'a pas encore de PIN à 6 chiffres (RC-1)."""
+
+    code = "OWNER_PIN_MIGRATION_REQUIRED"
+
+    def __init__(self) -> None:
+        super().__init__("Set the owner's PIN before adding employees.")
+
+
+class DevicesOutdatedError(ConflictError):
+    """Un appareil actif de la boutique a une app qui ne gère pas les membres (§9.7)."""
+
+    code = "DEVICES_OUTDATED"
+
+    def __init__(self, count: int) -> None:
+        super().__init__(
+            "Update the app on every device before adding employees.",
+            details={"outdated_devices": str(count)},
+        )
+
+
+class MemberNameTakenError(ConflictError):
+    """Un membre actif de la boutique porte déjà ce nom."""
+
+    code = "MEMBER_NAME_TAKEN"
+
+    def __init__(self) -> None:
+        super().__init__("An active member already has this name.", field="display_name")
+
+
+class OwnerNotEditableError(ForbiddenError):
+    """Le propriétaire ne se modifie pas par la gestion des membres."""
+
+    code = "OWNER_NOT_EDITABLE"
+
+    def __init__(self) -> None:
+        super().__init__("The owner cannot be changed here.")

@@ -132,7 +132,11 @@ class DeviceService:
     # --- Renouvellement ------------------------------------------------------
 
     async def refresh(
-        self, raw: str, seq_head: int | None = None, roster_version: int | None = None
+        self,
+        raw: str,
+        seq_head: int | None = None,
+        roster_version: int | None = None,
+        app_build: int | None = None,
     ) -> schemas.EnrolledDevice:
         """Fait tourner le secret de l'appareil (TD-11) et renvoie le nouveau.
 
@@ -178,6 +182,8 @@ class DeviceService:
         device.refresh_hash = _hash(secret)
         device.refresh_rotated_at = now
         device.last_seen_at = now
+        if app_build is not None:
+            device.app_build = app_build
         await self.repo.flush()
         return schemas.EnrolledDevice(
             store_id=device.store_id,

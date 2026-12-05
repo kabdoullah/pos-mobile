@@ -8,7 +8,8 @@ from app.core.db import TenantDbSession
 from app.core.dependencies import CurrentActor, CurrentStoreId, CurrentUserId, permission
 from app.core.exceptions import ValidationError
 from app.core.permissions import Permission
-from app.modules.attribution.dependencies import record_device_contact
+from app.modules.attribution.dependencies import SeqHeader, record_device_contact
+from app.modules.members.service import MemberService
 from app.modules.sync.schemas import (
     CategorySyncRequest,
     CategorySyncResponse,
@@ -154,8 +155,12 @@ async def get_changes(
     since: datetime | None = Query(None),
     cursor: str | None = Query(None),
     limit: int = Query(200, ge=1, le=500),
+    x_roster_version: SeqHeader = None,
 ) -> SyncChangesResponse:
     """Retourne catégories, produits, ventes et retours modifiés depuis `since`.
+
+    Première page (sans `cursor`) : `roster`, membres changés depuis
+    `X-Roster-Version` (tous sans l'en-tête).
 
     - `since` absent : retourne l'intégralité de l'historique (sync initiale)
     - `since` présent : doit être timezone-aware (ISO 8601 avec offset, ex. `2024-01-01T00:00:00Z`)
@@ -164,6 +169,9 @@ async def get_changes(
     """
     if since is not None and since.tzinfo is None:
         raise ValidationError("since must be timezone-aware")
-    return await SyncService(db).get_changes(
+    changes = await SyncService(db).get_changes(
         store_id=store_id, since=since, cursor=cursor, limit=limit
     )
+    if cursor is None:
+        changes.roster = await MemberService(db).roster_delta(store_id, x_roster_version)
+    return changes

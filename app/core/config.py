@@ -101,6 +101,10 @@ class Settings(BaseSettings):
     # Build minimal de l'app mobile (versionCode Android) : en dessous, l'app
     # bloque sur un dialogue de mise à jour obligatoire. 0 = jamais de blocage.
     min_app_build: int = Field(0, ge=0)
+    # Build minimal qui gère les membres (phase 8) : tant qu'un appareil actif
+    # de la boutique est plus ancien, créer ou réactiver un employé est refusé
+    # (409 DEVICES_OUTDATED, §9.7). 0 = pas de contrôle (app pas encore publiée).
+    members_min_app_build: int = Field(0, ge=0)
 
     @model_validator(mode="after")
     def _check_admin_secret(self) -> "Settings":

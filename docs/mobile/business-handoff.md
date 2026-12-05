@@ -534,3 +534,46 @@ Le propriétaire qui a enregistré l'appareil est toujours accepté comme auteur
 3. Appareil révoqué hors ligne avec des ventes en file : le refresh renvoie 401 ; reconnexion du propriétaire sur la même installation, la file passe (`offline_window` pour les ventes d'après la révocation).
 4. Un caissier activé sur A, vente en son nom envoyée depuis B : `author_not_seen_on_device`.
 5. Changer l'heure du téléphone (avance ou recul) : même classement.
+
+## Phase 7a — Gestion des employés (API)
+
+### 1. Écran « Employés » (propriétaire)
+
+| Action | Requête | Notes |
+|---|---|---|
+| Lister | `GET /members` | tous les membres, désactivés compris : `id`, `display_name`, `role`, `is_active`, `disabled_reason` (`manual` / `plan_downgrade`), `disabled_at`, `activated_at`, `pin_set`, `credential_version`, `roster_version`, `created_at` |
+| Ajouter | `POST /members` `{display_name, role: manager\|cashier}` + `X-Step-Up-Token` | 201 `{member, activation_code, expires_at}` : **afficher le code une seule fois** (8 chiffres, 24 h), à remettre à l'employé qui l'utilise dans `POST /auth/activate` |
+| Nouveau code | `POST /members/{id}/pin/reset` + step-up | code expiré, PIN oublié ou bloqué |
+| Modifier | `PATCH /members/{id}` `{display_name?, role?, is_active?}` + step-up | champs absents inchangés |
+
+Erreurs à traiter (détail dans `docs/error-mapping.md`) :
+
+| Code | Message à l'utilisateur |
+|---|---|
+| `PLAN_REQUIRED` (403) | proposer la formule Business (désactiver reste possible sans) |
+| `OWNER_PIN_MIGRATION_REQUIRED` (409) | « Définissez d'abord votre code PIN » → `POST /members/me/pin/initialize` |
+| `DEVICES_OUTDATED` (409) | « Mettez l'app à jour sur tous les appareils » (`details.outdated_devices`), ou révoquer l'ancien appareil |
+| `MEMBER_NAME_TAKEN` (409) | nom déjà utilisé par un membre actif (insensible à la casse) |
+| `OWNER_NOT_EDITABLE` (403) | le propriétaire se modifie depuis son profil |
+| `STEP_UP_REQUIRED` (403) | redemander le mot de passe (`POST /auth/step-up`) |
+
+### 2. Liste des membres sur chaque appareil
+
+- Garder localement la liste des membres et sa `roster_version` (miroir lecture seule, Drift 12).
+- `POST /auth/device/refresh` : envoyer `X-Roster-Version` (déjà demandé en 6a) **et `app_build`** dans le corps (versionCode installé). La réponse porte `roster: {roster_version, members}` : les membres changés depuis la version envoyée (tous si l'en-tête manque).
+- `GET /sync/changes` : même `roster` sur la **première page** (sans `cursor`) ; `null` ensuite.
+- Appliquer le delta **avant** de pousser la file : pour chaque membre reçu, remplacer la ligne locale. Si `is_active` est faux ou si `credential_version` a changé : effacer son vérificateur de PIN local (`pin:<member_id>`), terminer sa session s'il est l'opérateur courant. Un membre désactivé disparaît du sélecteur de profil.
+- Un membre réactivé doit se reconnecter **en ligne** (PIN vérifié par le serveur) sur chaque appareil.
+
+### 3. Effet d'une désactivation
+
+- Les sessions d'opérateur du membre sont coupées dès sa requête suivante (401 `OPERATOR_SESSION_EXPIRED`).
+- Ses opérations hors ligne déjà en file sont classées comme en 6b (`offline_window` tant que l'appareil ne savait pas).
+
+### Recette suggérée (phase 7a)
+
+1. Propriétaire sans PIN : « Ajouter » renvoie `OWNER_PIN_MIGRATION_REQUIRED`.
+2. Ajouter un caissier, noter le code, l'activer sur la tablette (PIN choisi), puis ouvrir sa session.
+3. Renommer et passer gérant : le sélecteur de profil d'une autre tablette se met à jour au refresh suivant.
+4. Désactiver : la session du membre se coupe ; son profil disparaît des tablettes après refresh.
+5. Réactiver : il doit se reconnecter en ligne.
