@@ -240,6 +240,7 @@ class AuthService:
         operator_token: str | None = None,
         seq_head: int | None = None,
         roster_version: int | None = None,
+        app_build: int | None = None,
     ) -> schemas.TokenResponse:
         """Renouvelle le jeton d'un appareil enregistré par son secret, qui tourne (TD-11).
 
@@ -247,9 +248,12 @@ class AuthService:
         Avec `operator_token`, renouvelle aussi la session d'opérateur en cours
         (mêmes `osid`/`osat`, 12 h au plus, ADR-0020) ; un refus ne fait pas
         échouer la requête : le motif est renvoyé, l'app redemande le PIN.
-        Contact de l'appareil (§9.3) : point de contrôle et `min_next_seq`.
+        Contact de l'appareil (§9.3) : point de contrôle et `min_next_seq` ;
+        delta des membres depuis `roster_version` (§7.3).
         """
-        enrolled = await DeviceService(self.db).refresh(device_refresh, seq_head, roster_version)
+        enrolled = await DeviceService(self.db).refresh(
+            device_refresh, seq_head, roster_version, app_build
+        )
         user_id = await MemberService(self.db).account_of(enrolled.member_id)
         user = await self.repo.get_by_id(user_id) if user_id is not None else None
         if user is None or not user.is_active:
@@ -258,6 +262,9 @@ class AuthService:
         response = self._device_tokens(user.id, enrolled)
         response.min_next_seq = await AttributionService(self.db).record_contact(
             enrolled.store_id, enrolled.device_id, seq_head, roster_version
+        )
+        response.roster = await MemberService(self.db).roster_delta(
+            enrolled.store_id, roster_version
         )
         if operator_token is not None:
             claims = decode_expired_access_token(operator_token)

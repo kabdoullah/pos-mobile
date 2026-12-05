@@ -73,6 +73,17 @@ Map these `code` + `detail` combinations to French UI messages on the frontend.
 
 ---
 
+### Gestion des employés (`/api/v1/members`, phase 7)
+
+| Error | Code | Field | Notes |
+|-------|------|-------|-------|
+| `Set the owner's PIN before adding employees.` | `OWNER_PIN_MIGRATION_REQUIRED` | — | 409. Owner has no 6-digit PIN yet: send to `POST /members/me/pin/initialize` |
+| `Update the app on every device before adding employees.` | `DEVICES_OUTDATED` | — | 409, `details.outdated_devices`. An active device runs an app older than `MEMBERS_MIN_APP_BUILD`: update it, or revoke it in « Appareils » |
+| `An active member already has this name.` | `MEMBER_NAME_TAKEN` | `display_name` | 409. Case-insensitive, among active members (also on reactivation) |
+| `The owner cannot be changed here.` | `OWNER_NOT_EDITABLE` | — | 403. The owner's name follows the account profile |
+| — | `PLAN_REQUIRED` | — | 403. Business plan required to add, rename, change the role of, or reactivate an employee (disabling stays allowed) |
+| `Member not found.` | `NOT_FOUND` | — | 404. Unknown member or another store's |
+
 ### Permissions (toutes les routes métier, ADR-0021)
 
 | Error | Code | Field | Notes |

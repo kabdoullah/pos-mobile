@@ -54,6 +54,8 @@ class DeviceRefreshRequest(BaseModel):
     # Jeton de la session d'opérateur en cours (même expiré) : renouvelé dans la
     # limite de 12 h depuis le PIN (ADR-0020, TD-8).
     operator_token: str | None = Field(default=None, max_length=4000)
+    # Build de l'app installée (versionCode) : tenu à jour pour DEVICES_OUTDATED (§9.7).
+    app_build: int | None = Field(default=None, ge=0, lt=2**31)
 
 
 class EnrolledDevice(BaseModel):

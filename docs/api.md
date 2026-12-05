@@ -148,6 +148,18 @@ PUT    /api/v1/members/me/pin                 Changer mon PIN (PIN actuel, ou X-
 POST   /api/v1/members/{id}/pin/reset         Code d'activation pour un employé (propriétaire + X-Step-Up-Token)
 ```
 
+### Gestion des employés (phase 7, ADR-0019)
+
+```
+GET    /api/v1/members                        Membres de la boutique (members.manage)
+POST   /api/v1/members                        Ajouter un gérant ou un caissier (+ X-Step-Up-Token) → code d'activation
+PATCH  /api/v1/members/{id}                   Nom, rôle, is_active (+ X-Step-Up-Token)
+```
+
+Création : formule Business (`403 PLAN_REQUIRED`), PIN du propriétaire défini (`409 OWNER_PIN_MIGRATION_REQUIRED`), aucun appareil actif sous `MEMBERS_MIN_APP_BUILD` (`409 DEVICES_OUTDATED`), pas d'homonyme actif (`409 MEMBER_NAME_TAKEN`). Le code d'activation (8 chiffres, 24 h) n'est renvoyé qu'une fois ; un nouveau code s'obtient par `POST /members/{id}/pin/reset`. Modification : le propriétaire n'est pas modifiable (`403 OWNER_NOT_EDITABLE`) ; désactiver est possible sans la formule, renommer, changer le rôle et réactiver l'exigent. Chaque changement incrémente `stores.roster_version` et est journalisé (`member_created`, `member_renamed`, `member_role_changed`, `member_disabled`, `member_reactivated`).
+
+Delta des membres (`roster: {roster_version, members: [...]}`, membres changés depuis l'en-tête `X-Roster-Version`, tous sans en-tête) : dans la réponse de `POST /auth/device/refresh` et sur la première page de `GET /sync/changes`. `POST /auth/device/refresh` accepte `app_build` (versionCode installé).
+
 Contrat détaillé côté app : `docs/mobile/business-handoff.md`.
 
 ### Permissions (ADR-0021)

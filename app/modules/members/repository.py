@@ -94,3 +94,46 @@ class MemberRepository:
         """Renomme un membre."""
         member.display_name = display_name
         await self.db.flush()
+
+    async def list_all(self) -> list[StoreMember]:
+        """Membres de la boutique : propriétaire d'abord, puis par nom."""
+        result = await self.db.execute(
+            select(StoreMember).order_by(
+                (StoreMember.role != "owner"), StoreMember.display_name, StoreMember.id
+            )
+        )
+        return list(result.scalars().all())
+
+    async def changed_since(self, version: int | None) -> list[StoreMember]:
+        """Membres modifiés après la version `version` de la liste (tous si None)."""
+        stmt = select(StoreMember).order_by(StoreMember.roster_version, StoreMember.id)
+        if version is not None:
+            stmt = stmt.where(StoreMember.roster_version > version)
+        return list((await self.db.execute(stmt)).scalars().all())
+
+    async def owner_has_pin(self) -> bool:
+        """Le propriétaire de la boutique a son PIN à 6 chiffres (RC-1)."""
+        found: bool = (
+            await self.db.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM store_members "
+                    "WHERE role = 'owner' AND pin_hash IS NOT NULL)"
+                )
+            )
+        ).scalar_one()
+        return found
+
+    async def outdated_device_count(self, min_build: int) -> int:
+        """Appareils actifs (non révoqués) dont l'app est antérieure à `min_build` (§9.7).
+
+        Lecture SQL de store_devices (sans son modèle : devices dépend de members).
+        """
+        count: int = (
+            await self.db.execute(
+                text(
+                    "SELECT count(*) FROM store_devices WHERE revoked_at IS NULL AND app_build < :b"
+                ),
+                {"b": min_build},
+            )
+        ).scalar_one()
+        return count
