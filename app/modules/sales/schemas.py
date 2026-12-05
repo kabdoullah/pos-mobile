@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.attribution import OperationAuthor
 from app.core.pagination import CursorPage
 
 _CLOCK_DRIFT_SECONDS = 300
@@ -150,6 +151,8 @@ class SaleCreate(BaseModel):
     discount_amount: Amount = Decimal("0")
     # Session de caisse de l'appareil au moment de la vente (ADR-0015).
     cash_session_id: UUID | None = None
+    # Auteur (phase 6) : absent des anciennes versions de l'app.
+    author: OperationAuthor | None = None
 
     @model_validator(mode="after")
     def validate_sale(self) -> "SaleCreate":
@@ -205,6 +208,9 @@ class SaleResponse(BaseModel):
     discount_amount: Decimal = Decimal("0")
     # Absent pour les opérations des anciennes versions de l'app.
     cash_session_id: UUID | None = None
+    # Auteur (phase 6) ; NULL pour les opérations antérieures.
+    performed_by_member_id: UUID | None = None
+    attribution_status: str | None = None
     items: list[SaleItemResponse]
 
 

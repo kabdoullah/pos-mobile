@@ -279,11 +279,11 @@ async def test_sync_sales_batch_mixed_valid_invalid(
     original_create = SaleService.create_sale
 
     async def patched_create(
-        self: SaleService, store_id: UUID, payload: Any, user_id: UUID | None = None
+        self: SaleService, store_id: UUID, payload: Any, user_id: UUID | None = None, **kw: Any
     ) -> Any:
         if payload.id == sale_id_fail:
             raise ValueError("Forced failure")
-        return await original_create(self, store_id, payload, user_id)
+        return await original_create(self, store_id, payload, user_id, **kw)
 
     with patch.object(SaleService, "create_sale", patched_create):
         response = await client.post(
@@ -350,11 +350,11 @@ async def test_sync_sales_batch_internal_error_isolated(
     original_create = SaleService.create_sale
 
     async def patched_create(
-        self: SaleService, store_id: UUID, payload: Any, user_id: UUID | None = None
+        self: SaleService, store_id: UUID, payload: Any, user_id: UUID | None = None, **kw: Any
     ) -> Any:
         if payload.id == sale_id_fail:
             raise RuntimeError("Internal error")
-        return await original_create(self, store_id, payload, user_id)
+        return await original_create(self, store_id, payload, user_id, **kw)
 
     with patch.object(SaleService, "create_sale", patched_create):
         response = await client.post(

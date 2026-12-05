@@ -152,7 +152,13 @@ Contrat détaillé côté app : `docs/mobile/business-handoff.md`.
 
 ### Permissions (ADR-0021)
 
-Chaque route métier déclare une permission (`app/core/permissions.py`), accordée selon le rôle du membre relu en base : `owner` (toutes), `manager` (sans gestion des membres, des appareils, des paramètres, de l'abonnement ni du compte), `cashier` (`catalog.view`, `sales.create`, `cash.open`, `cash.close`, `store.view`). Refus : 403 `PERMISSION_DENIED`. Routes exemptées : authentification, `/members/me*`, `POST /stores`, `POST /devices/enroll`, routes publiques.
+Chaque route métier déclare une permission (`app/core/permissions.py`), accordée selon le rôle du membre relu en base : `owner` (toutes), `manager` (sans gestion des membres, des appareils, des paramètres, de l'abonnement ni du compte), `cashier` (`catalog.view`, `sales.create`, `sales.view_own`, `cash.open`, `cash.close`, `store.view`). Refus : 403 `PERMISSION_DENIED`. Routes exemptées : authentification, `/members/me*`, `POST /stores`, `POST /devices/enroll`, routes publiques. Le caissier (`sales.view_own` sans `sales.view_all`) ne lit que ses ventes du jour.
+
+### Auteur des opérations (phase 6, ADR-0019)
+
+Ventes, retours, ouverture, mouvements et clôture de caisse acceptent un objet `author` : `{member_id, device_id, device_seq, auth_level: "server" | "device"}`. Contrôlé après l'idempotence ; la permission est celle de l'auteur. Refus : 403 (`DEVICE_MISMATCH`, `MEMBER_NOT_IN_STORE`, `MEMBER_DISABLED`, `PERMISSION_DENIED`), ou `rejected` + `error_code` dans les lots de synchro. Sans `author` : accepté seulement dans une boutique à un seul membre actif, sinon 426 `UPGRADE_REQUIRED`. Les réponses exposent `performed_by_member_id` et `attribution_status` (`verified`, `legacy`).
+
+En-têtes de contact sur `/sync/*`, `/cash-sessions*`, `POST /sales` et `POST /auth/device/refresh` : `X-Device-Seq-Head`, `X-Roster-Version` (facultatifs, entiers ≥ 0) ; réponse `X-Min-Next-Seq` (et `min_next_seq` dans le refresh).
 
 ### Profil
 

@@ -7,6 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.attribution import OperationAuthor
 from app.modules.sales.schemas import Amount
 
 _CLOCK_DRIFT_SECONDS = 300
@@ -57,6 +58,8 @@ class SaleReturnCreate(BaseModel):
     items: list[SaleReturnItemCreate] = Field(..., min_length=1, max_length=100)
     # Session de caisse de l'appareil qui rembourse (ADR-0015).
     cash_session_id: UUID | None = None
+    # Auteur (phase 6) : absent des anciennes versions de l'app.
+    author: OperationAuthor | None = None
 
     @field_validator("note", mode="before")
     @classmethod
@@ -116,4 +119,7 @@ class SaleReturnResponse(BaseModel):
     synced_at: datetime
     # Absent pour les opérations des anciennes versions de l'app.
     cash_session_id: UUID | None = None
+    # Auteur (phase 6) ; NULL pour les opérations antérieures.
+    performed_by_member_id: UUID | None = None
+    attribution_status: str | None = None
     items: list[SaleReturnItemResponse]

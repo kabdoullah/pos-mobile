@@ -2,12 +2,13 @@
 
 from datetime import datetime
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.core.db import TenantDbSession
-from app.core.dependencies import CurrentStoreId, CurrentUserId, permission
+from app.core.dependencies import CurrentActor, CurrentStoreId, CurrentUserId, permission
 from app.core.exceptions import ValidationError
 from app.core.permissions import Permission
+from app.modules.attribution.dependencies import record_device_contact
 from app.modules.sync.schemas import (
     CategorySyncRequest,
     CategorySyncResponse,
@@ -21,7 +22,8 @@ from app.modules.sync.schemas import (
 )
 from app.modules.sync.service import SyncService
 
-router = APIRouter()
+# Chaque appel de synchro est un contact de l'appareil (§9.3) : X-Min-Next-Seq.
+router = APIRouter(dependencies=[Depends(record_device_contact)])
 
 
 @router.post(
@@ -36,14 +38,19 @@ async def sync_sales_batch(
     db: TenantDbSession,
     store_id: CurrentStoreId,
     user_id: CurrentUserId,
+    actor: CurrentActor,
 ) -> SalesBatchSyncResponse:
     """Push de ventes en mode best-effort, idempotent par UUID.
 
     Insère un lot de ventes (max 50). Une vente déjà présente (même UUID) retourne
     `already_exists` sans erreur. Les échecs sont isolés par SAVEPOINT : une vente
-    invalide n'annule pas les autres. Retourne toujours 200.
+    invalide n'annule pas les autres. Un auteur refusé est `rejected` avec un
+    `error_code` (`device_mismatch`, `member_not_in_store`, `member_disabled`,
+    `permission_denied`) et ne doit pas être renvoyé. Retourne 200, ou 426
+    `UPGRADE_REQUIRED` si une vente n'a pas d'auteur dans une boutique à
+    plusieurs membres.
     """
-    return await SyncService(db).sync_sales_batch(store_id, payload, user_id)
+    return await SyncService(db).sync_sales_batch(store_id, payload, user_id, actor=actor)
 
 
 @router.post(
@@ -51,13 +58,16 @@ async def sync_sales_batch(
     response_model=ReturnsBatchSyncResponse,
     status_code=status.HTTP_200_OK,
     summary="Push de retours clients en mode best-effort, idempotent par UUID",
-    dependencies=[permission(Permission.RETURNS_CREATE)],
+    # La file part avec l'opérateur du moment : `returns.create` est contrôlé
+    # sur l'AUTEUR de chaque retour (permission_denied), pas sur l'expéditeur.
+    dependencies=[permission(Permission.SALES_CREATE)],
 )
 async def sync_returns_batch(
     payload: ReturnsBatchSyncRequest,
     db: TenantDbSession,
     store_id: CurrentStoreId,
     user_id: CurrentUserId,
+    actor: CurrentActor,
 ) -> ReturnsBatchSyncResponse:
     """Push de retours clients (ADR-0010), à envoyer après les ventes.
 
@@ -65,10 +75,10 @@ async def sync_returns_batch(
     `already_exists`. La vente est verrouillée : deux retours concurrents d'une
     même vente ne peuvent pas dépasser la quantité vendue. Un refus métier est
     `rejected` avec un `error_code` (`sale_not_found`, `item_not_in_sale`,
-    `quantity_exceeded`, `amount_mismatch`) et ne doit pas être renvoyé.
-    Retourne toujours 200.
+    `quantity_exceeded`, `amount_mismatch`, ou un refus d'auteur comme pour les
+    ventes) et ne doit pas être renvoyé. Retourne 200, ou 426 `UPGRADE_REQUIRED`.
     """
-    return await SyncService(db).sync_returns_batch(store_id, payload, user_id)
+    return await SyncService(db).sync_returns_batch(store_id, payload, user_id, actor=actor)
 
 
 @router.put(

@@ -2,11 +2,18 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.core.db import TenantDbSession
-from app.core.dependencies import CurrentDeviceId, CurrentStoreId, CurrentUserId, permission
+from app.core.dependencies import (
+    CurrentActor,
+    CurrentDeviceId,
+    CurrentStoreId,
+    CurrentUserId,
+    permission,
+)
 from app.core.permissions import Permission
+from app.modules.attribution.dependencies import record_device_contact
 from app.modules.cash_register.schemas import (
     CashMovementCreate,
     CashMovementResponse,
@@ -20,7 +27,8 @@ from app.modules.cash_register.service import CashSessionService
 from app.modules.subscriptions.plans import Feature
 from app.modules.subscriptions.service import SubscriptionService
 
-router = APIRouter()
+# Les opérations de caisse viennent de la file de l'app : contact de l'appareil (§9.3).
+router = APIRouter(dependencies=[Depends(record_device_contact)])
 
 
 @router.post(
@@ -43,6 +51,7 @@ async def open_cash_session(
     store_id: CurrentStoreId,
     user_id: CurrentUserId,
     store_device_id: CurrentDeviceId,
+    actor: CurrentActor,
 ) -> CashSessionResponse:
     """Ouvre la caisse d'un appareil. **201** : créée ; **200** : retry du même `id`.
 
@@ -51,7 +60,7 @@ async def open_cash_session(
     if payload.opening_count:
         await SubscriptionService(db).require(store_id, Feature.cash_count, payload.opened_at)
     session, created = await CashSessionService(db).open(
-        store_id, user_id, payload, store_device_id
+        store_id, user_id, payload, store_device_id, actor=actor
     )
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
     return CashSessionResponse.model_validate(session)
@@ -124,7 +133,9 @@ async def get_cash_session(
         },
     },
     summary="Entrée ou sortie d'espèces",
-    dependencies=[permission(Permission.CASH_MOVEMENT)],
+    # La file part avec l'opérateur du moment : `cash.movement` est contrôlé
+    # sur l'AUTEUR du mouvement (403 PERMISSION_DENIED), pas sur l'expéditeur.
+    dependencies=[permission(Permission.CASH_OPEN)],
 )
 async def record_cash_movement(
     session_id: UUID,
@@ -133,6 +144,7 @@ async def record_cash_movement(
     db: TenantDbSession,
     store_id: CurrentStoreId,
     user_id: CurrentUserId,
+    actor: CurrentActor,
 ) -> CashMovementResponse:
     """Enregistre un mouvement. **201** : créé ; **200** : retry du même `id`.
 
@@ -140,7 +152,7 @@ async def record_cash_movement(
     """
     await SubscriptionService(db).require(store_id, Feature.cash_movements, payload.created_at)
     movement, created = await CashSessionService(db).record_movement(
-        store_id, user_id, session_id, payload
+        store_id, user_id, session_id, payload, actor=actor
     )
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
     return CashMovementResponse.model_validate(movement)
@@ -168,6 +180,7 @@ async def close_cash_session(
     db: TenantDbSession,
     store_id: CurrentStoreId,
     user_id: CurrentUserId,
+    actor: CurrentActor,
 ) -> CashSessionDetailResponse:
     """Clôture atomique : solde recalculé par le serveur, écart, note si écart.
 
@@ -176,4 +189,4 @@ async def close_cash_session(
     """
     if payload.closing_count:
         await SubscriptionService(db).require(store_id, Feature.cash_count, payload.closed_at)
-    return await CashSessionService(db).close(store_id, user_id, session_id, payload)
+    return await CashSessionService(db).close(store_id, user_id, session_id, payload, actor=actor)

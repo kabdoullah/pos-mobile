@@ -14,6 +14,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -132,6 +133,13 @@ class CashSession(Base):
         ForeignKey("users.id", ondelete="SET NULL", name="fk_cash_sessions_closed_by"),
         nullable=True,
     )
+    # Auteurs (phase 6) : membres qui ont ouvert et clôturé, séquences d'appareil.
+    opened_by_member_id: Mapped[UUID | None] = mapped_column(SQLUUID(as_uuid=True), nullable=True)
+    closed_by_member_id: Mapped[UUID | None] = mapped_column(SQLUUID(as_uuid=True), nullable=True)
+    open_device_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    close_device_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    attribution_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    close_attribution_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # Horloge SERVEUR de l'enregistrement de la clôture.
     closure_recorded_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -194,6 +202,13 @@ class CashMovement(Base):
         ForeignKey("users.id", ondelete="SET NULL", name="fk_cash_movements_created_by"),
         nullable=True,
     )
+    # Auteur (phase 6) ; FK composites en migration.
+    performed_by_member_id: Mapped[UUID | None] = mapped_column(
+        SQLUUID(as_uuid=True), nullable=True
+    )
+    device_id: Mapped[UUID | None] = mapped_column(SQLUUID(as_uuid=True), nullable=True)
+    device_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    attribution_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # Horloge serveur, sert au pull /sync/changes.
     synced_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

@@ -17,6 +17,8 @@ _BARCODE_PATTERN = r"^[A-Za-z0-9]{6,50}$"
 class SaleSyncResultStatus(StrEnum):
     created = "created"
     already_exists = "already_exists"
+    # Refus définitif de l'auteur (phase 6, error_code) : ne pas renvoyer.
+    rejected = "rejected"
     failed = "failed"
 
 
@@ -24,6 +26,7 @@ class SaleSyncResult(BaseModel):
     id: UUID
     status: SaleSyncResultStatus
     receipt_number: int | None = None
+    error_code: str | None = None
     error: str | None = None
 
 

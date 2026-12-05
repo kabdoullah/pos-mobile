@@ -15,6 +15,7 @@ from app.core.exceptions import (
 )
 from app.core.permissions import Permission
 from app.core.rate_limit import client_ip, rate_limiter
+from app.modules.attribution.dependencies import SeqHeader
 from app.modules.auth import schemas
 from app.modules.auth.service import AuthService, UserService, normalize_login_phone
 from app.modules.devices.schemas import DeviceRefreshRequest
@@ -149,14 +150,21 @@ async def refresh(
     summary="Renouveler le jeton d'un appareil enregistré",
 )
 async def device_refresh(
-    payload: DeviceRefreshRequest, service: AuthServiceDep
+    payload: DeviceRefreshRequest,
+    service: AuthServiceDep,
+    x_device_seq_head: SeqHeader = None,
+    x_roster_version: SeqHeader = None,
 ) -> schemas.TokenResponse:
     """Échange le secret de l'appareil contre un jeton d'accès et un **nouveau** secret.
 
     L'ancien secret ne vaut plus que 2 min (réponse perdue) ; présenté plus tard,
-    il révoque l'appareil. 401 DEVICE_REVOKED : appareil révoqué.
+    il révoque l'appareil. 401 DEVICE_REVOKED : appareil révoqué. En-têtes
+    facultatifs `X-Device-Seq-Head` et `X-Roster-Version` (point de contrôle) ;
+    la réponse porte `min_next_seq`.
     """
-    return await service.device_refresh(payload.device_refresh, payload.operator_token)
+    return await service.device_refresh(
+        payload.device_refresh, payload.operator_token, x_device_seq_head, x_roster_version
+    )
 
 
 def _enrolled(device_id: UUID | None) -> UUID:

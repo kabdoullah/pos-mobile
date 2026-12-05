@@ -33,6 +33,7 @@ from app.core.security import (
     session_revoked,
     verify_password,
 )
+from app.modules.attribution.service import AttributionService
 from app.modules.auth import schemas
 from app.modules.auth.models import User
 from app.modules.auth.repository import (
@@ -234,7 +235,11 @@ class AuthService:
         return await self._enroll(user.id, device)
 
     async def device_refresh(
-        self, device_refresh: str, operator_token: str | None = None
+        self,
+        device_refresh: str,
+        operator_token: str | None = None,
+        seq_head: int | None = None,
+        roster_version: int | None = None,
     ) -> schemas.TokenResponse:
         """Renouvelle le jeton d'un appareil enregistré par son secret, qui tourne (TD-11).
 
@@ -242,6 +247,7 @@ class AuthService:
         Avec `operator_token`, renouvelle aussi la session d'opérateur en cours
         (mêmes `osid`/`osat`, 12 h au plus, ADR-0020) ; un refus ne fait pas
         échouer la requête : le motif est renvoyé, l'app redemande le PIN.
+        Contact de l'appareil (§9.3) : point de contrôle et `min_next_seq`.
         """
         enrolled = await DeviceService(self.db).refresh(device_refresh)
         user_id = await MemberService(self.db).account_of(enrolled.member_id)
@@ -250,6 +256,9 @@ class AuthService:
             raise UnauthorizedError("User not found or disabled.")
         await assert_store_active(self.db, enrolled.store_id)
         response = self._device_tokens(user.id, enrolled)
+        response.min_next_seq = await AttributionService(self.db).record_contact(
+            enrolled.store_id, enrolled.device_id, seq_head, roster_version
+        )
         if operator_token is not None:
             claims = decode_expired_access_token(operator_token)
             if claims is None:

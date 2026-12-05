@@ -81,6 +81,20 @@ Map these `code` + `detail` combinations to French UI messages on the frontend.
 
 ---
 
+### Auteur des opérations (ventes, retours, caisse, synchro — phase 6)
+
+| Error | Code | Field | Notes |
+|-------|------|-------|-------|
+| `The operation was not created on this device.` | `DEVICE_MISMATCH` | `author.device_id` | 403. Not this device nor an earlier enrollment of the same installation. In a sync batch: `rejected`, `error_code: device_mismatch` |
+| `The author is not a member of this store.` | `MEMBER_NOT_IN_STORE` | `author.member_id` | 403. Sync: `rejected`, `member_not_in_store` |
+| `The author is disabled.` | `MEMBER_DISABLED` | `author.member_id` | 403. Sync: `rejected`, `member_disabled` |
+| `You do not have permission to do this.` | `PERMISSION_DENIED` | — | 403 when the AUTHOR's role lacks the permission. Sync: `rejected`, `permission_denied` |
+| `Update the app to record operations in a store with employees.` | `UPGRADE_REQUIRED` | — | 426. Operation without `author` in a store with several active members: the whole sync batch fails. Ask for an app update |
+
+A `rejected` operation is final: move it to « Opérations refusées », never resend it.
+
+---
+
 ### PIN et sessions d'opérateur (`/api/v1/auth/operator`, `/auth/activate`, `/members/*`, ADR-0020)
 
 | Error | Code | Field | Notes |

@@ -31,6 +31,7 @@ class StoreContextMiddleware(BaseHTTPMiddleware):
         # Membre (claim `mid`) et session d'opérateur (claim `osat`, ADR-0020).
         request.state.member_id = None
         request.state.member_role = None
+        request.state.actor_member_id = None
         request.state.operator_session_at = None
         request.state.operator_credential_version = None
 

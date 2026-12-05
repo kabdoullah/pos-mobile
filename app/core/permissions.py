@@ -24,6 +24,8 @@ class Permission(StrEnum):
     CATALOG_EDIT = "catalog.edit"
     SALES_CREATE = "sales.create"
     SALES_VIEW_ALL = "sales.view_all"
+    # Ses propres ventes du jour (caissier, phase 6) ; view_all les inclut.
+    SALES_VIEW_OWN = "sales.view_own"
     RETURNS_CREATE = "returns.create"
     CASH_OPEN = "cash.open"
     CASH_CLOSE = "cash.close"
@@ -44,6 +46,7 @@ _CASHIER = frozenset(
     {
         Permission.CATALOG_VIEW,
         Permission.SALES_CREATE,
+        Permission.SALES_VIEW_OWN,
         Permission.CASH_OPEN,
         Permission.CASH_CLOSE,
         Permission.STORE_VIEW,

@@ -93,6 +93,7 @@ def test_matrice() -> None:
     assert {p.value for p in ROLE_PERMISSIONS[Role.CASHIER]} == {
         "catalog.view",
         "sales.create",
+        "sales.view_own",
         "cash.open",
         "cash.close",
         "store.view",
@@ -171,17 +172,17 @@ async def test_le_role_relu_en_base_prime_sur_le_jeton(
 ) -> None:
     ctx = await _owner_device(client, db_session)
     member, token = await _operator_token(client, db_session, ctx, "manager")
-    assert (await client.get("/api/v1/sales", headers=_bearer(token))).status_code == 200
+    assert (await client.get("/api/v1/cash-sessions", headers=_bearer(token))).status_code == 200
 
     await db_session.execute(text("RESET ROLE"))
     await db_session.execute(
         text("UPDATE store_members SET role = 'cashier' WHERE id = :m"), {"m": member}
     )
-    r = await client.get("/api/v1/sales", headers=_bearer(token))
+    r = await client.get("/api/v1/cash-sessions", headers=_bearer(token))
 
     assert r.status_code == 403
     assert _code(r) == "PERMISSION_DENIED"
-    assert r.json()["details"] == {"permission": "sales.view_all"}
+    assert r.json()["details"] == {"permission": "cash.view"}
 
 
 @pytest.mark.asyncio

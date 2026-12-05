@@ -108,6 +108,52 @@ class PermissionDeniedError(ForbiddenError):
         )
 
 
+class AttributionRejectedError(ForbiddenError):
+    """Auteur d'une opération refusé par le serveur (phase 6, §9.5).
+
+    Dans un lot de synchro, l'opération est renvoyée `rejected` avec ce code ;
+    l'app la place dans « Opérations refusées », sans la renvoyer.
+    """
+
+
+class DeviceMismatchError(AttributionRejectedError):
+    """`author.device_id` n'est ni l'appareil du jeton ni un ancien enregistrement de la même
+    installation."""
+
+    code = "DEVICE_MISMATCH"
+
+    def __init__(self) -> None:
+        super().__init__("The operation was not created on this device.", field="author.device_id")
+
+
+class MemberNotInStoreError(AttributionRejectedError):
+    """`author.member_id` n'est pas un membre de la boutique."""
+
+    code = "MEMBER_NOT_IN_STORE"
+
+    def __init__(self) -> None:
+        super().__init__("The author is not a member of this store.", field="author.member_id")
+
+
+class MemberDisabledError(AttributionRejectedError):
+    """L'auteur est désactivé (classement des opérations hors ligne : phase 6b)."""
+
+    code = "MEMBER_DISABLED"
+
+    def __init__(self) -> None:
+        super().__init__("The author is disabled.", field="author.member_id")
+
+
+class UpgradeRequiredError(AppError):
+    """Opération sans auteur dans une boutique à plusieurs membres : mettre l'app à jour."""
+
+    status_code = status.HTTP_426_UPGRADE_REQUIRED
+    code = "UPGRADE_REQUIRED"
+
+    def __init__(self) -> None:
+        super().__init__("Update the app to record operations in a store with employees.")
+
+
 class OperatorSessionExpiredError(UnauthorizedError):
     """Session d'opérateur au-delà de sa durée maximale (12 h, TD-8) : ressaisir le PIN."""
 

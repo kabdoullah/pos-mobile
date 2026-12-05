@@ -15,6 +15,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.core.attribution import OperationAuthor
 from app.core.pagination import CursorPage
 from app.modules.cash_register.models import CASH_IN_REASONS, CASH_OUT_REASONS
 
@@ -106,6 +107,8 @@ class CashSessionOpen(BaseModel):
     opening_count: list[CashCountLineIn] | None = Field(
         default=None, min_length=1, max_length=_MAX_COUNT_LINES
     )
+    # Auteur (phase 6) : absent des anciennes versions de l'app.
+    author: OperationAuthor | None = None
 
     @field_validator("opened_at")
     @classmethod
@@ -137,6 +140,8 @@ class CashMovementCreate(BaseModel):
     # validate_default : la note absente doit aussi être contrôlée (reason = other).
     note: str | None = Field(default=None, max_length=500, validate_default=True)
     created_at: datetime
+    # Auteur (phase 6) : absent des anciennes versions de l'app.
+    author: OperationAuthor | None = None
 
     @field_validator("reason")
     @classmethod
@@ -177,6 +182,8 @@ class CashSessionClose(BaseModel):
     closing_count: list[CashCountLineIn] | None = Field(
         default=None, min_length=1, max_length=_MAX_COUNT_LINES
     )
+    # Auteur (phase 6) : absent des anciennes versions de l'app.
+    author: OperationAuthor | None = None
 
     @field_validator("closing_count")
     @classmethod
@@ -210,6 +217,9 @@ class CashSessionResponse(BaseModel):
     closing_note: str | None
     closed_at: datetime | None
     closed_by: UUID | None
+    # Auteurs (phase 6) ; NULL pour les sessions antérieures.
+    opened_by_member_id: UUID | None = None
+    closed_by_member_id: UUID | None = None
 
 
 class CashMovementResponse(BaseModel):
@@ -226,6 +236,9 @@ class CashMovementResponse(BaseModel):
     created_at: datetime
     created_by: UUID | None
     synced_at: datetime
+    # Auteur (phase 6) ; NULL pour les opérations antérieures.
+    performed_by_member_id: UUID | None = None
+    attribution_status: str | None = None
 
 
 class CashSummary(BaseModel):

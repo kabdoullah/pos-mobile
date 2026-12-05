@@ -7,7 +7,7 @@ active), RLS : migration 1bb4101967a3.
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.dialects.postgresql import UUID as SQLUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -46,6 +46,8 @@ class StoreDevice(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_by_member_id: Mapped[UUID | None] = mapped_column(SQLUUID(as_uuid=True), nullable=True)
     revoke_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Dernière séquence annoncée par l'appareil (X-Device-Seq-Head, phase 6).
+    last_seq_head: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

@@ -88,6 +88,17 @@ class MemberService:
             store_id=store_id, member_id=member.id, role=schemas.MemberRole.OWNER
         )
 
+    async def employee_name(self, member_id: UUID) -> str | None:
+        """Nom affiché d'un employé (reçus) ; None pour le propriétaire ou un inconnu.
+
+        Le propriétaire garde le nom de son compte (users.display_name, éventuellement
+        absent) : son nom de membre par défaut n'est pas un nom de vendeur.
+        """
+        member = await self.repo.get_by_id(member_id)
+        if member is None or member.role == schemas.MemberRole.OWNER:
+            return None
+        return member.display_name
+
     async def account_of(self, member_id: UUID) -> UUID | None:
         """Compte (users.id) d'un membre actif, ou None. Contexte boutique requis."""
         member = await self.repo.get_by_id(member_id)

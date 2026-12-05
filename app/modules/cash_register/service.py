@@ -6,8 +6,11 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.attribution import Actor, Author, OperationAuthor
 from app.core.exceptions import NotFoundError, ValidationError
 from app.core.pagination import encode_cursor
+from app.core.permissions import Permission
+from app.modules.attribution.service import AttributionService
 from app.modules.cash_register.exceptions import (
     CashSessionAlreadyOpenError,
     CashSessionClosedError,
@@ -131,6 +134,8 @@ class CashSessionService:
         user_id: UUID,
         payload: CashSessionOpen,
         store_device_id: UUID | None = None,
+        *,
+        actor: Actor | None = None,
     ) -> tuple[CashSession, bool]:
         """Ouvre une session ; (session, créée ?). Idempotent sur l'id client.
 
@@ -138,8 +143,14 @@ class CashSessionService:
         la session : tout ou rien. Même id et même contenu, comptage compris :
         (existante, False). Même id, contenu différent : IdempotencyConflictError. Autre session déjà ouverte sur
         l'appareil : CashSessionAlreadyOpenError (index partiel, sûr face à
-        deux requêtes concurrentes).
+        deux requêtes concurrentes). Avec `actor`, l'auteur d'une nouvelle
+        session est contrôlé (§9.5) ; un renvoi ne l'est pas.
         """
+        author = (
+            await self._author(actor, payload.author, Permission.CASH_OPEN)
+            if actor is not None and await self.repo.get_by_id(payload.id) is None
+            else None
+        )
         session = CashSession(
             id=payload.id,
             store_id=store_id,
@@ -150,6 +161,9 @@ class CashSessionService:
             opening_note=payload.opening_note,
             opened_at=payload.opened_at,
             opened_by=user_id,
+            opened_by_member_id=author.member_id if author else None,
+            open_device_seq=author.device_seq if author else None,
+            attribution_status=author.status.value if author else None,
         )
         try:
             async with self.db.begin_nested():
@@ -183,7 +197,13 @@ class CashSessionService:
         return stored, False
 
     async def record_movement(
-        self, store_id: UUID, user_id: UUID, session_id: UUID, payload: CashMovementCreate
+        self,
+        store_id: UUID,
+        user_id: UUID,
+        session_id: UUID,
+        payload: CashMovementCreate,
+        *,
+        actor: Actor | None = None,
     ) -> tuple[CashMovement, bool]:
         """Enregistre une entrée/sortie ; (mouvement, créé ?). Idempotent sur l'id client.
 
@@ -198,6 +218,12 @@ class CashSessionService:
         if existing is not None:
             self._check_movement_replay(existing, session_id, payload)
             return existing, False
+        # Auteur (§9.5) : après l'idempotence, avant les règles de caisse.
+        author = (
+            await self._author(actor, payload.author, Permission.CASH_MOVEMENT)
+            if actor is not None
+            else None
+        )
 
         session = await self.repo.get_for_update(session_id)
         if session is None:
@@ -234,6 +260,10 @@ class CashSessionService:
             note=payload.note,
             created_at=payload.created_at,
             created_by=user_id,
+            performed_by_member_id=author.member_id if author else None,
+            device_id=author.device_id if author else None,
+            device_seq=author.device_seq if author else None,
+            attribution_status=author.status.value if author else None,
         )
         inserted = await self.repo.insert_movement(movement)
         stored = await self.repo.get_movement(payload.id)
@@ -246,7 +276,13 @@ class CashSessionService:
         return stored, inserted
 
     async def close(
-        self, store_id: UUID, user_id: UUID, session_id: UUID, payload: CashSessionClose
+        self,
+        store_id: UUID,
+        user_id: UUID,
+        session_id: UUID,
+        payload: CashSessionClose,
+        *,
+        actor: Actor | None = None,
     ) -> CashSessionDetailResponse:
         """Clôture la session (spec §5.6), dans la transaction de la requête.
 
@@ -278,6 +314,11 @@ class CashSessionService:
                 "Cash session is already closed with a different count or closing time."
             )
 
+        author = (
+            await self._author(actor, payload.author, Permission.CASH_CLOSE)
+            if actor is not None
+            else None
+        )
         if payload.closed_at < session.opened_at:
             raise ValidationError("closed_at cannot be before opened_at.", field="closed_at")
 
@@ -302,11 +343,23 @@ class CashSessionService:
             closing_note=note,
             closed_at=payload.closed_at,
             closed_by=user_id,
+            author={
+                "closed_by_member_id": author.member_id,
+                "close_device_seq": author.device_seq,
+                "close_attribution_status": author.status.value,
+            }
+            if author
+            else None,
         )
         if not closed:
             # Exclu par le verrou FOR UPDATE : la session était ouverte.
             raise CashSessionClosedError("Cash session is already closed.")
         return await self._detail(session)
+
+    async def _author(
+        self, actor: Actor, envelope: OperationAuthor | None, needed: Permission
+    ) -> Author:
+        return await AttributionService(self.db).resolve(actor, envelope, needed)
 
     async def _stored_count(
         self, session_id: UUID, operation: str
