@@ -13,6 +13,7 @@ from app.core.exceptions import NotFoundError, PermissionDeniedError
 from app.core.pagination import CursorPage
 from app.core.permissions import Permission, permissions_for
 from app.modules.attribution.dependencies import record_device_contact
+from app.modules.attribution.service import keep_anomalies
 from app.modules.auth.service import UserService
 from app.modules.cash_register.service import CashSessionService
 from app.modules.members.service import MemberService
@@ -75,7 +76,8 @@ async def create_sale(
         payload.cash_session_id
     ):
         raise NotFoundError("Cash session not found.", field="cash_session_id")
-    sale, _ = await SaleService(db).create_sale(store_id, payload, user_id, actor=actor)
+    async with keep_anomalies(db, store_id):
+        sale, _ = await SaleService(db).create_sale(store_id, payload, user_id, actor=actor)
     return SaleResponse.model_validate(sale)
 
 

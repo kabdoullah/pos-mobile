@@ -32,6 +32,7 @@ from app.core.security import (
 )
 from app.modules.activity.schemas import ActivityEvent
 from app.modules.activity.service import ActivityService
+from app.modules.attribution.service import AttributionService
 from app.modules.members import schemas
 from app.modules.members.exceptions import (
     ActivationInvalidError,
@@ -420,6 +421,9 @@ class PinService:
         osat: float | None = None,
     ) -> schemas.OperatorTokenResponse:
         opened_at = osat if osat is not None else datetime.now(UTC).timestamp()
+        if osid is None:
+            # Nouvelle session : PIN vérifié par le serveur sur cette installation (phase 6b).
+            await AttributionService(self.db).record_member_session(store_id, device_id, member.id)
         token = create_operator_token(
             account_id,
             store_id,

@@ -112,8 +112,11 @@ class AttributionRejectedError(ForbiddenError):
     """Auteur d'une opération refusé par le serveur (phase 6, §9.5).
 
     Dans un lot de synchro, l'opération est renvoyée `rejected` avec ce code ;
-    l'app la place dans « Opérations refusées », sans la renvoyer.
+    l'app la place dans « Opérations refusées », sans la renvoyer. `anomaly` :
+    détails à journaliser quand l'appareil savait déjà (§9.4, s > h1).
     """
+
+    anomaly: dict[str, str] | None = None
 
 
 class DeviceMismatchError(AttributionRejectedError):
@@ -136,12 +139,38 @@ class MemberNotInStoreError(AttributionRejectedError):
 
 
 class MemberDisabledError(AttributionRejectedError):
-    """L'auteur est désactivé (classement des opérations hors ligne : phase 6b)."""
+    """L'auteur était désactivé et l'appareil le savait (§9.4, s > h1)."""
 
     code = "MEMBER_DISABLED"
 
     def __init__(self) -> None:
         super().__init__("The author is disabled.", field="author.member_id")
+
+
+class AuthorDeviceRevokedError(AttributionRejectedError):
+    """L'appareil de l'opération était révoqué et le savait (§9.4, s > h1).
+
+    Code distinct de DEVICE_REVOKED (401) : la requête, elle, est valable.
+    """
+
+    code = "AUTHOR_DEVICE_REVOKED"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The operation was created after the device knew it was revoked.",
+            field="author.device_id",
+        )
+
+
+class AuthorNotSeenOnDeviceError(AttributionRejectedError):
+    """L'auteur n'a jamais ouvert de session en ligne sur cette installation (phase 6b)."""
+
+    code = "AUTHOR_NOT_SEEN_ON_DEVICE"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The author never signed in online on this device.", field="author.member_id"
+        )
 
 
 class UpgradeRequiredError(AppError):

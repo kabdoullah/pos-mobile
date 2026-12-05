@@ -14,6 +14,7 @@ from app.core.dependencies import (
 )
 from app.core.permissions import Permission
 from app.modules.attribution.dependencies import record_device_contact
+from app.modules.attribution.service import keep_anomalies
 from app.modules.cash_register.schemas import (
     CashMovementCreate,
     CashMovementResponse,
@@ -59,9 +60,10 @@ async def open_cash_session(
     """
     if payload.opening_count:
         await SubscriptionService(db).require(store_id, Feature.cash_count, payload.opened_at)
-    session, created = await CashSessionService(db).open(
-        store_id, user_id, payload, store_device_id, actor=actor
-    )
+    async with keep_anomalies(db, store_id):
+        session, created = await CashSessionService(db).open(
+            store_id, user_id, payload, store_device_id, actor=actor
+        )
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
     return CashSessionResponse.model_validate(session)
 
@@ -151,9 +153,10 @@ async def record_cash_movement(
     Réservé à la formule Starter (403 PLAN_REQUIRED), évalué à `created_at`.
     """
     await SubscriptionService(db).require(store_id, Feature.cash_movements, payload.created_at)
-    movement, created = await CashSessionService(db).record_movement(
-        store_id, user_id, session_id, payload, actor=actor
-    )
+    async with keep_anomalies(db, store_id):
+        movement, created = await CashSessionService(db).record_movement(
+            store_id, user_id, session_id, payload, actor=actor
+        )
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
     return CashMovementResponse.model_validate(movement)
 
@@ -189,4 +192,7 @@ async def close_cash_session(
     """
     if payload.closing_count:
         await SubscriptionService(db).require(store_id, Feature.cash_count, payload.closed_at)
-    return await CashSessionService(db).close(store_id, user_id, session_id, payload, actor=actor)
+    async with keep_anomalies(db, store_id):
+        return await CashSessionService(db).close(
+            store_id, user_id, session_id, payload, actor=actor
+        )

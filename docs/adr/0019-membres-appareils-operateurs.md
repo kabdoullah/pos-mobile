@@ -73,3 +73,11 @@ Rejetée : aucun rôle personnalisable n'est demandé, et des politiques par rô
 
 - Un compte doit pouvoir travailler dans plusieurs boutiques (lever `uq_store_members_user_single_store`, choix de boutique au login).
 - Transfert de propriété ou rôles personnalisables demandés.
+
+## Amendement — 5 décembre 2026 (phase 6b : classement des opérations hors ligne)
+
+- **Classement (§9.4)** : une opération dont l'auteur est désactivé, ou dont l'appareil est révoqué, est classée par sa séquence `s` (`device_seq`), jamais par l'horloge du téléphone. `h0` = plus grande séquence annoncée par l'appareil avant l'événement (heure serveur de `disabled_at` / `revoked_at`) ; `h1` = séquence du premier point de contrôle où l'appareil le savait (`roster_version ≥ disabled_roster_version`, ou point `revocation_seen`). `s ≤ h0` → `verified` ; `h0 < s` et (`h1` inconnu ou `s ≤ h1`) → `offline_window`, accepté avec l'ancien rôle et listé au propriétaire ; `s > h1` → refusé (`MEMBER_DISABLED`, `AUTHOR_DEVICE_REVOKED`) et journalisé (`attribution_anomaly`). Les deux classements se cumulent : le pire l'emporte.
+- **`revocation_seen`** : écrit une seule fois, quand un appareil révoqué présente un secret de rafraîchissement **valide** (courant ou précédent) ; un secret inconnu n'écrit rien (pas de `h1` forgé par un tiers). La file d'un appareil révoqué est récupérée après réenrôlement de la même installation, classée avec les points de l'ancien enregistrement.
+- **Anomalies** : en synchro, écrites hors du savepoint de l'opération refusée ; sur une route directe, `resolve` précède toute écriture de l'opération, la transaction est validée avec la seule anomalie.
+- **Auteur vu sur l'installation** (durcissement de la limite §9.6) : table `device_member_sessions` (installation, membre), remplie à chaque nouvelle session en ligne (`/auth/operator`, `/auth/activate`) et à la migration depuis le journal. Un auteur jamais connecté en ligne sur l'installation est refusé (`AUTHOR_NOT_SEEN_ON_DEVICE`) ; le propriétaire qui a enregistré l'appareil est toujours accepté. Un appareil compromis ne peut donc plus attribuer qu'aux membres déjà passés sur lui.
+- **Opérations à vérifier** : `GET /operations/to-review`, permission `activity.view` (propriétaire, gérant), qui servira aussi au journal (phase 9).

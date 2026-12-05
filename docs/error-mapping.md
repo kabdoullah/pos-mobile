@@ -87,7 +87,9 @@ Map these `code` + `detail` combinations to French UI messages on the frontend.
 |-------|------|-------|-------|
 | `The operation was not created on this device.` | `DEVICE_MISMATCH` | `author.device_id` | 403. Not this device nor an earlier enrollment of the same installation. In a sync batch: `rejected`, `error_code: device_mismatch` |
 | `The author is not a member of this store.` | `MEMBER_NOT_IN_STORE` | `author.member_id` | 403. Sync: `rejected`, `member_not_in_store` |
-| `The author is disabled.` | `MEMBER_DISABLED` | `author.member_id` | 403. Sync: `rejected`, `member_disabled` |
+| `The author is disabled.` | `MEMBER_DISABLED` | `author.member_id` | 403. Author disabled AND the device already knew it (operation `device_seq` > first contact seen with the new roster version, §9.4). Logged as `attribution_anomaly`. Sync: `rejected`, `member_disabled`. Before the device knew: accepted as `offline_window` |
+| `The operation was created after the device knew it was revoked.` | `AUTHOR_DEVICE_REVOKED` | `author.device_id` | 403. Recovery of the queue of a revoked device (re-enrolled installation): operation with `device_seq` > the sequence sent when the device learned its revocation. Logged as `attribution_anomaly`. Sync: `rejected`, `author_device_revoked`. Not to be confused with `DEVICE_REVOKED` (401, the request's own device) |
+| `The author never signed in online on this device.` | `AUTHOR_NOT_SEEN_ON_DEVICE` | `author.member_id` | 403. The author never opened an online session (`/auth/operator`, `/auth/activate`) on this installation; the owner who enrolled the device is always accepted. Sync: `rejected`, `author_not_seen_on_device` |
 | `You do not have permission to do this.` | `PERMISSION_DENIED` | — | 403 when the AUTHOR's role lacks the permission. Sync: `rejected`, `permission_denied` |
 | `Update the app to record operations in a store with employees.` | `UPGRADE_REQUIRED` | — | 426. Operation without `author` in a store with several active members: the whole sync batch fails. Ask for an app update |
 

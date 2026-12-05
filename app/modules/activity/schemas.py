@@ -14,3 +14,6 @@ class ActivityEvent(StrEnum):
     PIN_CHANGED = "pin_changed"
     PIN_RESET = "pin_reset"
     PIN_BLOCKED = "pin_blocked"
+    # Opération créée alors que l'appareil savait (désactivation, révocation) :
+    # app modifiée ou défaillante (§9.4, s > h1).
+    ATTRIBUTION_ANOMALY = "attribution_anomaly"

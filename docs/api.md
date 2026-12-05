@@ -156,7 +156,11 @@ Chaque route métier déclare une permission (`app/core/permissions.py`), accord
 
 ### Auteur des opérations (phase 6, ADR-0019)
 
-Ventes, retours, ouverture, mouvements et clôture de caisse acceptent un objet `author` : `{member_id, device_id, device_seq, auth_level: "server" | "device"}`. Contrôlé après l'idempotence ; la permission est exigée de l'expéditeur (route) et de l'auteur. Refus : 403 (`DEVICE_MISMATCH`, `MEMBER_NOT_IN_STORE`, `MEMBER_DISABLED`, `PERMISSION_DENIED`), ou `rejected` + `error_code` dans les lots de synchro. Sans `author` : accepté seulement dans une boutique à un seul membre actif, sinon 426 `UPGRADE_REQUIRED`. Les réponses exposent `performed_by_member_id` et `attribution_status` (`verified`, `legacy`).
+Ventes, retours, ouverture, mouvements et clôture de caisse acceptent un objet `author` : `{member_id, device_id, device_seq, auth_level: "server" | "device"}`. Contrôlé après l'idempotence ; la permission est exigée de l'expéditeur (route) et de l'auteur. Refus : 403 (`DEVICE_MISMATCH`, `MEMBER_NOT_IN_STORE`, `AUTHOR_NOT_SEEN_ON_DEVICE`, `MEMBER_DISABLED`, `AUTHOR_DEVICE_REVOKED`, `PERMISSION_DENIED`), ou `rejected` + `error_code` dans les lots de synchro. Sans `author` : accepté seulement dans une boutique à un seul membre actif, sinon 426 `UPGRADE_REQUIRED`. Les réponses exposent `performed_by_member_id` et `attribution_status` (`verified`, `offline_window`, `legacy`).
+
+Phase 6b : une opération d'un membre désactivé ou d'un appareil révoqué est classée par la séquence de l'appareil (jamais par son horloge) : `verified` si créée avant l'événement, `offline_window` (acceptée, à vérifier) si l'appareil ne le savait pas encore, refusée sinon (anomalie `attribution_anomaly` au journal). Un appareil révoqué qui présente un secret valide à `POST /auth/device/refresh` reçoit 401 `DEVICE_REVOKED` et enregistre un point `revocation_seen`.
+
+`GET /operations/to-review?cursor=&limit=` (`activity.view` : propriétaire et gérant) : ventes, retours, mouvements, ouvertures et clôtures de caisse en `offline_window`, triés par heure serveur de réception décroissante ; `{items: [{kind, id, member_id, device_id, device_seq, created_at, amount, received_at}], next_cursor, has_more}`.
 
 En-têtes de contact sur `/sync/*`, `/cash-sessions*`, `POST /sales` et `POST /auth/device/refresh` : `X-Device-Seq-Head`, `X-Roster-Version` (facultatifs, entiers ≥ 0) ; réponse `X-Min-Next-Seq` (et `min_next_seq` dans le refresh).
 

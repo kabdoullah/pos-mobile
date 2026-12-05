@@ -40,6 +40,8 @@ class Permission(StrEnum):
     DEVICES_REVOKE = "devices.revoke"
     ACCOUNT_MANAGE = "account.manage"
     STORE_DELETE = "store.delete"
+    # Opérations à vérifier (fenêtres hors ligne, phase 6b), puis journal (phase 9).
+    ACTIVITY_VIEW = "activity.view"
 
 
 _CASHIER = frozenset(
@@ -59,6 +61,7 @@ _MANAGER = _CASHIER | {
     Permission.CASH_MOVEMENT,
     Permission.CASH_VIEW,
     Permission.STOCK_ADJUST,
+    Permission.ACTIVITY_VIEW,
 }
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
