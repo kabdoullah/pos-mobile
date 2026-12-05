@@ -111,4 +111,4 @@ Rejetée (C1) : duplique l'information et complique le calcul de l'historique.
 
 ## Amendement — 5 décembre 2026 (ADR-0019, phase 6a)
 
-L'ouverture, les mouvements et la clôture portent l'enveloppe d'auteur : `opened_by_member_id` / `open_device_seq`, `closed_by_member_id` / `close_device_seq`, et pour les mouvements `performed_by_member_id`, `device_id`, `device_seq`. `POST /cash-sessions/{id}/movements` exige `cash.open` de l'expéditeur et `cash.movement` de l'auteur (403 `PERMISSION_DENIED`). Le serveur ne réordonne pas les opérations de caisse : l'app les envoie dans l'ordre de `device_seq` (ouverture, mouvements, clôture).
+L'ouverture, les mouvements et la clôture portent l'enveloppe d'auteur : `opened_by_member_id` / `open_device_seq`, `closed_by_member_id` / `close_device_seq`, et pour les mouvements `performed_by_member_id`, `device_id`, `device_seq`. `POST /cash-sessions/{id}/movements` exige `cash.movement` de l'expéditeur **et** de l'auteur (403 `PERMISSION_DENIED`). Le serveur ne réordonne pas les opérations de caisse : l'app les envoie dans l'ordre de `device_seq` (ouverture, mouvements, clôture).

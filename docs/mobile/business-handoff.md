@@ -398,7 +398,9 @@ Inchangé : un ancien jeton est celui du propriétaire, il a toutes les permissi
 
 ### Principe
 
-Chaque opération dit **qui** l'a faite et **sur quel appareil**, figé au moment de sa création, même hors ligne. La file de synchronisation **ne dépend plus de l'opérateur connecté** : changer d'opérateur ne la vide pas, ne la filtre pas et ne la réécrit pas. Le serveur vérifie la permission de l'**auteur** de chaque opération, pas celle de l'opérateur qui envoie la file.
+Chaque opération dit **qui** l'a faite et **sur quel appareil**, figé au moment de sa création, même hors ligne. La file de synchronisation **ne dépend plus de l'opérateur connecté** : changer d'opérateur ne la vide pas, ne la filtre pas et ne la réécrit pas. Le serveur vérifie la permission de l'**expéditeur** (le jeton de la requête) **et** celle de l'**auteur** de chaque opération.
+
+**Envoyer la file avec le jeton d'appareil** (celui de `/auth/device/refresh`, sans session d'opérateur), pas avec le jeton d'opérateur : un caissier connecté ne peut pas envoyer un retour ou un mouvement de caisse, même fait plus tôt par le gérant (403 `PERMISSION_DENIED` pour toute la requête). Les actions faites en ligne par l'opérateur utilisent son jeton d'opérateur.
 
 ### 1. Compteur `device_seq`
 
@@ -471,6 +473,6 @@ Classement des opérations faites hors ligne par un membre désactivé ou sur un
 1. Boutique à un seul membre, ancienne app : les ventes passent (`attribution_status: legacy`).
 2. App à jour : chaque vente porte `author` ; `GET /sales/{id}` renvoie `performed_by_member_id` et `verified`.
 3. Changer d'opérateur avec des ventes en file : la file part intacte, chaque vente garde son auteur.
-4. Caissier qui pousse un retour fait par le gérant : `created` ; retour au nom du caissier : `rejected`, `permission_denied`, visible dans « Opérations refusées ».
+4. File envoyée avec le jeton d'appareil : un retour fait par le gérant est `created` ; un retour au nom d'un caissier est `rejected`, `permission_denied`, visible dans « Opérations refusées ».
 5. Effacer les données locales puis se reconnecter : `next_seq` repart de `min_next_seq`.
 6. Caissier : l'historique n'affiche que ses ventes du jour.

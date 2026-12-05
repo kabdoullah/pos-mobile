@@ -133,9 +133,9 @@ async def get_cash_session(
         },
     },
     summary="Entrée ou sortie d'espèces",
-    # La file part avec l'opérateur du moment : `cash.movement` est contrôlé
-    # sur l'AUTEUR du mouvement (403 PERMISSION_DENIED), pas sur l'expéditeur.
-    dependencies=[permission(Permission.CASH_OPEN)],
+    # `cash.movement` est exigé de l'expéditeur ET de l'auteur : l'enveloppe est
+    # déclarée par l'app, elle ne doit jamais élargir les droits de l'opérateur.
+    dependencies=[permission(Permission.CASH_MOVEMENT)],
 )
 async def record_cash_movement(
     session_id: UUID,

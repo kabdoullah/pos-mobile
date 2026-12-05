@@ -55,4 +55,4 @@ Rejetée en v1 (§8.1) : une table de dérogations pourra s'ajouter sans toucher
 ## Amendement — 5 décembre 2026 (phase 6a)
 
 - Nouvelle permission `sales.view_own`, accordée à tous les rôles : sans `sales.view_all` (caissier), `GET /sales`, `/sales/today/summary`, `/sales/{id}` et `/sales/{id}/receipt` ne portent que sur ses ventes du jour (fuseau Africa/Abidjan) ; une autre vente répond 404.
-- Pour les opérations de la file (retours, mouvements de caisse), la permission métier est vérifiée sur l'**auteur** de l'opération ; la route n'exige de l'expéditeur que le droit d'opérer la caisse (`sales.create`, `cash.open`).
+- Pour les opérations portant une enveloppe `author`, la permission est vérifiée sur l'expéditeur (route) **et** sur l'auteur. L'enveloppe est déclarée par l'app : elle ne doit jamais élargir les droits de l'opérateur connecté (revue de sécurité de la phase 6a).

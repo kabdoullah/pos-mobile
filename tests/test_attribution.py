@@ -4,7 +4,8 @@
   refus définitifs (`rejected`) en synchro, 403 sur les routes directes.
 - Ancienne app sans enveloppe : `legacy` si la boutique n'a qu'un membre
   actif, sinon 426 UPGRADE_REQUIRED.
-- La file part avec l'opérateur du moment : la permission est celle de l'auteur.
+- La permission est exigée de l'expéditeur ET de l'auteur : l'enveloppe,
+  déclarée par l'app, n'élargit jamais les droits de l'opérateur connecté.
 - Points de contrôle : X-Device-Seq-Head / X-Roster-Version, X-Min-Next-Seq.
 - Caissier : ses ventes du jour seulement.
 """
@@ -181,10 +182,10 @@ async def test_renvoi_jamais_refuse(client: AsyncClient, db_session: AsyncSessio
 
 
 @pytest.mark.asyncio
-async def test_la_permission_est_celle_de_l_auteur(
+async def test_permission_de_l_expediteur_et_de_l_auteur(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
-    """Un caissier pousse la file : le mouvement du gérant passe, le sien non."""
+    """Un caissier ne fait pas de mouvement, même au nom du gérant ; l'auteur aussi est contrôlé."""
     ctx = await _owner_device(client, db_session)
     manager, _ = await _operator_token(client, db_session, ctx, "manager")
     cashier, cashier_token = await _operator_token(client, db_session, ctx, "cashier")
@@ -215,9 +216,12 @@ async def test_la_permission_est_celle_de_l_auteur(
         }
 
     url = f"/api/v1/cash-sessions/{opened.json()['id']}/movements"
-    by_manager = await client.post(url, json=movement(manager, 2), headers=headers)
-    by_cashier = await client.post(url, json=movement(cashier, 3), headers=headers)
+    device = _bearer(ctx["access_token"])
+    forged = await client.post(url, json=movement(manager, 2), headers=headers)
+    by_manager = await client.post(url, json=movement(manager, 3), headers=device)
+    by_cashier = await client.post(url, json=movement(cashier, 5), headers=device)
 
+    assert (forged.status_code, _code(forged)) == (403, "PERMISSION_DENIED")
     assert by_manager.status_code == 201, by_manager.text
     assert by_manager.json()["performed_by_member_id"] == str(manager)
     assert (by_cashier.status_code, _code(by_cashier)) == (403, "PERMISSION_DENIED")
@@ -245,7 +249,7 @@ async def test_la_permission_est_celle_de_l_auteur(
 
 
 @pytest.mark.asyncio
-async def test_retour_du_gerant_pousse_par_le_caissier(
+async def test_retours_pousses_avec_le_jeton_d_appareil(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
     ctx = await _owner_device(client, db_session)
@@ -274,12 +278,18 @@ async def test_retour_du_gerant_pousse_par_le_caissier(
             "author": _author(ctx, seq, member_id=author_id),
         }
 
+    by_cashier_session = await client.post(
+        "/api/v1/sync/returns",
+        json={"returns": [sale_return(manager, 2)]},
+        headers=_bearer(cashier_token),
+    )
     r = await client.post(
         "/api/v1/sync/returns",
         json={"returns": [sale_return(manager, 2), sale_return(cashier, 3)]},
-        headers=_bearer(cashier_token),
+        headers=_bearer(ctx["access_token"]),
     )
 
+    assert (by_cashier_session.status_code, _code(by_cashier_session)) == (403, "PERMISSION_DENIED")
     assert r.status_code == 200, r.text
     got = [(res["status"], res["error_code"]) for res in r.json()["results"]]
     assert got == [("created", None), ("rejected", "permission_denied")]

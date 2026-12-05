@@ -58,9 +58,9 @@ async def sync_sales_batch(
     response_model=ReturnsBatchSyncResponse,
     status_code=status.HTTP_200_OK,
     summary="Push de retours clients en mode best-effort, idempotent par UUID",
-    # La file part avec l'opérateur du moment : `returns.create` est contrôlé
-    # sur l'AUTEUR de chaque retour (permission_denied), pas sur l'expéditeur.
-    dependencies=[permission(Permission.SALES_CREATE)],
+    # `returns.create` est exigé de l'expéditeur ET de l'auteur de chaque retour :
+    # l'enveloppe est déclarée par l'app, elle n'élargit jamais les droits.
+    dependencies=[permission(Permission.RETURNS_CREATE)],
 )
 async def sync_returns_batch(
     payload: ReturnsBatchSyncRequest,

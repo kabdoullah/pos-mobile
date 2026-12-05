@@ -107,4 +107,4 @@ Rejetés pour la v1 : sans intégration de paiement, le système ne constate ni 
 
 ## Amendement — 5 décembre 2026 (ADR-0019, phase 6a)
 
-Un retour porte l'enveloppe d'auteur (ADR-0003, amendement du 5 décembre 2026). `POST /sync/returns` n'exige plus `returns.create` de l'expéditeur mais `sales.create` : `returns.create` est contrôlé sur l'**auteur** de chaque retour (`rejected`, `permission_denied`). Un caissier peut ainsi pousser la file qui contient un retour fait plus tôt par le gérant, jamais en créer un en son nom.
+Un retour porte l'enveloppe d'auteur (ADR-0003, amendement du 5 décembre 2026). `returns.create` est exigé de l'expéditeur (route, 403) **et** de l'auteur de chaque retour (`rejected`, `permission_denied`). Un caissier ne peut donc ni créer un retour, ni en envoyer un au nom du gérant ; la file qui contient un retour du gérant part avec le jeton d'appareil.
