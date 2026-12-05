@@ -64,6 +64,22 @@ _MANAGER = _CASHIER | {
     Permission.ACTIVITY_VIEW,
 }
 
+# Jeton d'appareil seul (sans session d'opérateur ni mot de passe récent) dans une
+# boutique qui a des employés actifs (phase 7b, §7.3) : pousser la file, dont
+# chaque opération porte un auteur contrôlé avec SA permission, et recevoir les
+# changements. Tout le reste exige une session d'opérateur.
+DEVICE_ONLY_PERMISSIONS: frozenset[Permission] = frozenset(
+    {
+        Permission.SALES_CREATE,
+        Permission.RETURNS_CREATE,
+        Permission.CASH_OPEN,
+        Permission.CASH_CLOSE,
+        Permission.CASH_MOVEMENT,
+        Permission.CATALOG_VIEW,
+        Permission.STORE_VIEW,
+    }
+)
+
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
     Role.OWNER: frozenset(Permission),
     Role.MANAGER: frozenset(_MANAGER),

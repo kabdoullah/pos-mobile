@@ -15,6 +15,9 @@ class ActivityEvent(StrEnum):
     MEMBER_ROLE_CHANGED = "member_role_changed"
     MEMBER_DISABLED = "member_disabled"
     MEMBER_REACTIVATED = "member_reactivated"
+    # Déclassement de formule (phase 7b, §9.8) : acteur NULL (système).
+    MEMBERS_PLAN_SUSPENDED = "members_plan_suspended"
+    MEMBERS_PLAN_RESTORED = "members_plan_restored"
     OWNER_PIN_INITIALIZED = "owner_pin_initialized"
     PIN_CHANGED = "pin_changed"
     PIN_RESET = "pin_reset"

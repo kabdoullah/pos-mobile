@@ -1,5 +1,6 @@
 """Accès aux données du module members."""
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import Row, select, text
@@ -137,3 +138,75 @@ class MemberRepository:
             )
         ).scalar_one()
         return count
+
+    async def plan_suspended_at(
+        self, store_id: UUID, *, for_update: bool = False
+    ) -> datetime | None:
+        """stores.members_plan_suspended_at ; verrou de ligne avec `for_update` (§9.8)."""
+        query = "SELECT members_plan_suspended_at FROM stores WHERE id = :s"
+        if for_update:
+            query += " FOR UPDATE"
+        value: datetime | None = (await self.db.execute(text(query), {"s": store_id})).scalar_one()
+        return value
+
+    async def set_plan_suspended_at(self, store_id: UUID, value: datetime | None) -> None:
+        """Pose ou efface le marqueur de suspension par la formule."""
+        await self.db.execute(
+            text("UPDATE stores SET members_plan_suspended_at = :v WHERE id = :s"),
+            {"s": store_id, "v": value},
+        )
+
+    async def has_active_employees(self, store_id: UUID) -> bool:
+        """Au moins un membre actif autre que le propriétaire.
+
+        Filtre explicite par boutique, en plus de la RLS : la réconciliation
+        tourne aussi dans la session admin (validation d'un paiement), qui
+        lit toutes les boutiques.
+        """
+        found: bool = (
+            await self.db.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM store_members "
+                    "WHERE store_id = :s AND is_active AND role <> 'owner')"
+                ),
+                {"s": store_id},
+            )
+        ).scalar_one()
+        return found
+
+    async def suspend_employees(
+        self, store_id: UUID, ended_at: datetime, version: int
+    ) -> list[UUID]:
+        """Désactive les employés actifs pour cause de formule (`plan_downgrade`)."""
+        result = await self.db.execute(
+            text(
+                "UPDATE store_members SET is_active = false, disabled_at = :at, "
+                "disabled_roster_version = :v, disabled_reason = 'plan_downgrade', "
+                "disabled_by_member_id = NULL, roster_version = :v, "
+                "activation_code_hash = NULL, activation_expires_at = NULL, "
+                "activation_failed_count = 0 "
+                "WHERE store_id = :s AND is_active AND role <> 'owner' RETURNING id"
+            ),
+            {"s": store_id, "at": ended_at, "v": version},
+        )
+        return [r[0] for r in result.all()]
+
+    async def restore_employees(self, store_id: UUID, version: int) -> list[UUID]:
+        """Réactive les seuls membres `plan_downgrade` (DM-24).
+
+        Un membre dont le nom est entre-temps pris par un membre actif reste
+        désactivé (le propriétaire le renommera puis le réactivera).
+        """
+        result = await self.db.execute(
+            text(
+                "UPDATE store_members m SET is_active = true, disabled_at = NULL, "
+                "disabled_roster_version = NULL, disabled_reason = NULL, "
+                "disabled_by_member_id = NULL, roster_version = :v "
+                "WHERE m.store_id = :s AND m.disabled_reason = 'plan_downgrade' AND NOT EXISTS ("
+                "  SELECT 1 FROM store_members o WHERE o.store_id = m.store_id AND o.is_active "
+                "  AND lower(o.display_name) = lower(m.display_name)) "
+                "RETURNING m.id"
+            ),
+            {"s": store_id, "v": version},
+        )
+        return [r[0] for r in result.all()]

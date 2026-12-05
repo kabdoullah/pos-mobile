@@ -53,6 +53,18 @@ class ForbiddenError(AppError):
     code = "FORBIDDEN"
 
 
+class OperatorSessionRequiredError(ForbiddenError):
+    """Jeton d'appareil seul dans une boutique avec employés : ouvrir une session (PIN).
+
+    Phase 7b : seuls la file et la réception des changements restent permises.
+    """
+
+    code = "OPERATOR_SESSION_REQUIRED"
+
+    def __init__(self, permission: str) -> None:
+        super().__init__("Sign in with your PIN to do this.", details={"permission": permission})
+
+
 class DeviceRevokedError(UnauthorizedError):
     """Appareil révoqué ou expiré : l'app affiche « Appareil révoqué » et garde sa file."""
 

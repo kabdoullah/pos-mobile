@@ -48,6 +48,10 @@ class Store(Base):
 
     # Suspension par l'administrateur plateforme (NULL = boutique active).
     suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Employés suspendus par le déclassement de formule (phase 7b, §9.8).
+    members_plan_suspended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     suspension_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     next_receipt_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)

@@ -128,8 +128,14 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 
 - `PIN_PEPPER` ajouté à `/home/deploy/pos-mobile-staging/.env.staging` (généré sur le serveur par `openssl rand -hex 32`, jamais affiché ; droits 600). Sauvegarde préalable : `.env.staging.bak-2026-12-04`. Pris en compte au prochain déploiement du staging. Production inchangée.
 
+### 2026-12-05 — réconciliation horaire des formules (Business, phase 7b)
+
+- Script `scripts/reconcile-plans.sh`, planifié dans la **crontab de `deploy`** (minute 17, toutes les heures), journal `/home/deploy/logs/reconcile-<env>.log` ; runbook, « Réconciliation horaire des formules ». `/etc/cron.d` exige sudo avec mot de passe : non utilisé pour cette tâche.
+- Staging : ligne installée après la fusion de la phase 7b (voir l'entrée suivante). Production : à installer au déploiement de la formule Business.
+
 ### À faire
 
+- [ ] Au déploiement de la formule Business en production : installer la ligne cron de `scripts/reconcile-plans.sh prod` dans la crontab de `deploy` (runbook, « Réconciliation horaire des formules »).
 - [ ] Avant le déploiement de la formule Business en production : générer `PIN_PEPPER` dans `.env` et le sauvegarder hors du serveur et de B2 (runbook, « Poivre des PIN »).
 - [ ] Remplacer l'application key B2 (affichée en clair pendant la configuration de rclone) et supprimer l'ancienne — procédure « Remplacer la clé B2 » du runbook.
 - [ ] Autoriser l'IP du VPS dans Brevo (premier envoi refusé en 401).

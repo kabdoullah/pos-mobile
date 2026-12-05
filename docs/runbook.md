@@ -455,6 +455,27 @@ Sauvegarde : copier `.env` **hors du serveur et hors de B2** (gestionnaire de mo
 
 Rotation (fuite du `.env`) : changer `PIN_PEPPER` rend tous les PIN invalides. Avant de le changer : prévenir les commerçants ; ensuite, chaque propriétaire redéfinit son PIN (`PUT /members/me/pin` avec son mot de passe) et émet un code d'activation pour chaque employé (`POST /members/{id}/pin/reset`).
 
+### Réconciliation horaire des formules (Business, phase 7b)
+
+`scripts/reconcile-plans.sh [prod|staging]` lance `python -m app.jobs.reconcile_plans` dans le conteneur API de l'environnement (rôle `pos_app`, refus de tourner avec un rôle qui ignore la RLS). La tâche suspend les employés des boutiques qui ont perdu la formule Business (`plan_downgrade`) et réactive ceux des boutiques revenues en Business (§9.8, TD-3). Les requêtes importantes (connexion, refresh, PIN, synchro, gestion des membres, validation d'un paiement) font déjà la même réconciliation : la tâche garantit le délai d'une heure pour une boutique sans activité. Idempotente : la relancer à la main est sans risque.
+
+Planification : **crontab de l'utilisateur `deploy`** (pas de sudo ; c'est `deploy` qui pilote Docker). Minute 17, pour ne pas coïncider avec la sauvegarde de 02:00.
+
+```bash
+# Ajouter la ligne de l'environnement (production ; pour le staging, chemin
+# /home/deploy/pos-mobile-staging et argument « staging », journal reconcile-staging.log)
+mkdir -p ~/logs
+( crontab -l 2>/dev/null; echo '17 * * * * /home/deploy/pos-mobile/scripts/reconcile-plans.sh prod >> /home/deploy/logs/reconcile-prod.log 2>&1' ) | crontab -
+crontab -l
+
+# Tester tout de suite avec l'environnement minimal de cron
+env -i HOME=/home/deploy PATH=/usr/bin:/bin \
+  bash -c '/home/deploy/pos-mobile/scripts/reconcile-plans.sh prod >> /home/deploy/logs/reconcile-prod.log 2>&1'
+tail -n 3 ~/logs/reconcile-prod.log   # « reconcile_plans_done checked=… failed=0 » puis « … OK »
+```
+
+En production, l'installer **après** le déploiement qui contient la phase 7b (le module `app.jobs` doit exister dans l'image). Une ligne `ÉCHEC` ou `failed>0` : lire `docker compose logs api` et le journal ; la boutique en échec est retentée à l'heure suivante et à sa prochaine requête.
+
 ### Procédure de backup manuel
 
 À faire avant toute opération risquée (migration, restauration, intervention en base) :

@@ -73,6 +73,12 @@ Map these `code` + `detail` combinations to French UI messages on the frontend.
 
 ---
 
+### Jeton d'appareil seul (phase 7b)
+
+| Error | Code | Field | Notes |
+|-------|------|-------|-------|
+| `Sign in with your PIN to do this.` | `OPERATOR_SESSION_REQUIRED` | — | 403, `details.permission`. Store with active employees, request made with the device token alone (no PIN session, no fresh password login). Open the profile picker / PIN screen; never log out |
+
 ### Gestion des employés (`/api/v1/members`, phase 7)
 
 | Error | Code | Field | Notes |

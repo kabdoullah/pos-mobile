@@ -23,6 +23,7 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.core.security import (
+    PASSWORD_AUTH_LEVEL,
     access_token_lifetime,
     create_access_token,
     create_refresh_token,
@@ -206,8 +207,11 @@ class AuthService:
             raise UnauthorizedError("Account is disabled.")
 
         store_id = await self._active_store_id(user.id)
+        if store_id is not None:
+            # Formule réconciliée à chaque connexion (§9.8, TD-3).
+            await MemberService(self.db).reconcile_plan(store_id)
         if payload.device is not None:
-            return await self._enroll(user.id, payload.device)
+            return await self._enroll(user.id, payload.device, password=True)
 
         return schemas.TokenResponse(
             access_token=create_access_token(user.id, store_id),
@@ -259,6 +263,7 @@ class AuthService:
         if user is None or not user.is_active:
             raise UnauthorizedError("User not found or disabled.")
         await assert_store_active(self.db, enrolled.store_id)
+        await MemberService(self.db).reconcile_plan(enrolled.store_id)
         response = self._device_tokens(user.id, enrolled)
         response.min_next_seq = await AttributionService(self.db).record_contact(
             enrolled.store_id, enrolled.device_id, seq_head, roster_version
@@ -293,18 +298,30 @@ class AuthService:
             expires_in=settings.step_up_token_expire_minutes * 60,
         )
 
-    async def _enroll(self, user_id: UUID, device: DeviceInfo) -> schemas.TokenResponse:
+    async def _enroll(
+        self, user_id: UUID, device: DeviceInfo, *, password: bool = False
+    ) -> schemas.TokenResponse:
         enrolled = await DeviceService(self.db).enroll_for_user(user_id, device)
         # Les refresh JWT historiques déjà émis ne servent plus : un refresh volé
         # ne peut ni réenregistrer un appareil révoqué, ni ouvrir de session.
         await self.repo.cut_off_legacy_refresh(user_id)
-        return self._device_tokens(user_id, enrolled)
+        return self._device_tokens(user_id, enrolled, password=password)
 
     @staticmethod
-    def _device_tokens(user_id: UUID, enrolled: EnrolledDevice) -> schemas.TokenResponse:
+    def _device_tokens(
+        user_id: UUID, enrolled: EnrolledDevice, *, password: bool = False
+    ) -> schemas.TokenResponse:
+        """Jetons d'un appareil. `password` : le propriétaire vient de taper son mot
+        de passe ; seul ce jeton garde ses droits quand la boutique a des employés
+        actifs (phase 7b). Un jeton renouvelé par le secret de l'appareil, non.
+        """
         return schemas.TokenResponse(
             access_token=create_access_token(
-                user_id, enrolled.store_id, enrolled.device_id, enrolled.member_id
+                user_id,
+                enrolled.store_id,
+                enrolled.device_id,
+                enrolled.member_id,
+                auth_level=PASSWORD_AUTH_LEVEL if password else None,
             ),
             expires_in=access_token_lifetime(enrolled.device_id),
             device_id=enrolled.device_id,

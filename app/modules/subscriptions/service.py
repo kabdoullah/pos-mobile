@@ -131,6 +131,24 @@ class SubscriptionService:
         if feature not in PLANS[plan].features:
             raise PlanRequiredError(feature.value, required_plan(feature).value)
 
+    async def allows(self, store_id: UUID, feature: Feature) -> bool:
+        """[feature] est incluse dans la formule en vigueur maintenant."""
+        try:
+            await self.require(store_id, feature)
+        except PlanRequiredError:
+            return False
+        return True
+
+    async def feature_ended_at(self, store_id: UUID, feature: Feature) -> datetime | None:
+        """Fin de la dernière période échue dont la formule incluait [feature] (§9.8)."""
+        now = datetime.now(UTC)
+        ends = [
+            p.expires_at
+            for p in await self.repo.list_periods(store_id)
+            if p.expires_at <= now and feature in PLANS[Plan(p.plan)].features
+        ]
+        return max(ends, default=None)
+
     async def history_start(self, store_id: UUID) -> datetime | None:
         """Date la plus ancienne consultable, ou None si l'historique est illimité."""
         plan = await self.effective_plan(store_id)

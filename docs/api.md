@@ -160,6 +160,10 @@ Création : formule Business (`403 PLAN_REQUIRED`), PIN du propriétaire défini
 
 Delta des membres (`roster: {roster_version, members: [...]}`, membres changés depuis l'en-tête `X-Roster-Version`, tous sans en-tête) : dans la réponse de `POST /auth/device/refresh` et sur la première page de `GET /sync/changes`. `POST /auth/device/refresh` accepte `app_build` (versionCode installé).
 
+Déclassement (phase 7b) : à la fin des droits Business, les employés passent en `plan_downgrade` (et reviennent au retour en Business) ; réconciliation à la connexion, au refresh, aux sessions PIN, sur `/sync/*`, en gestion des membres, à la validation d'un paiement, et toutes les heures (`python -m app.jobs.reconcile_plans`).
+
+Jeton d'appareil seul (phase 7b) : dans une boutique avec employés actifs, sans session PIN ni connexion récente par mot de passe, seules les permissions `sales.create`, `returns.create`, `cash.*` (sauf `cash.view`), `catalog.view` et `store.view` restent ; sinon 403 `OPERATOR_SESSION_REQUIRED`.
+
 Contrat détaillé côté app : `docs/mobile/business-handoff.md`.
 
 ### Permissions (ADR-0021)

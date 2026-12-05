@@ -34,6 +34,10 @@ class StoreContextMiddleware(BaseHTTPMiddleware):
         request.state.actor_member_id = None
         request.state.operator_session_at = None
         request.state.operator_credential_version = None
+        # Claim `alv` : `password` si le jeton suit la saisie du mot de passe (phase 7b).
+        request.state.token_auth_level = None
+        # Jeton d'appareil seul dans une boutique qui a des employés actifs (phase 7b).
+        request.state.device_only = False
 
         auth_header = request.headers.get("authorization")
         if auth_header and auth_header.lower().startswith("bearer "):
@@ -48,6 +52,7 @@ class StoreContextMiddleware(BaseHTTPMiddleware):
                     device_id = payload.get("dev")
                     if device_id:
                         request.state.device_id = UUID(device_id)
+                    request.state.token_auth_level = payload.get("alv")
                     member_id = payload.get("mid")
                     if member_id:
                         request.state.member_id = UUID(member_id)

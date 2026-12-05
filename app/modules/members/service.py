@@ -158,6 +158,7 @@ class MemberService:
         Refus : formule sans employés (PLAN_REQUIRED), PIN du propriétaire
         absent (RC-1), appareil trop ancien (§9.7), homonyme actif.
         """
+        await self.reconcile_plan(store_id)
         await SubscriptionService(self.db).require(store_id, Feature.employees)
         if not await self.repo.owner_has_pin():
             raise OwnerPinMigrationRequiredError
@@ -199,6 +200,7 @@ class MemberService:
         l'exige. Chaque modification effective incrémente une fois la version
         de la liste et est journalisée.
         """
+        await self.reconcile_plan(store_id)
         member = await self.repo.get_by_id(target_id, for_update=True)
         if member is None:
             raise NotFoundError("Member not found.")
@@ -256,6 +258,54 @@ class MemberService:
                 details={k: v for k, v in details.items() if v is not None},
             )
         return member_summary(member)
+
+    async def reconcile_plan(self, store_id: UUID) -> None:
+        """Aligne les employés sur la formule (§9.8, TD-3) ; idempotent.
+
+        Business perdu avec des employés actifs : ils passent en
+        `plan_downgrade`, `disabled_at` = fin des droits Business (serveur),
+        une seule incrémentation de `roster_version`, marqueur posé, événement
+        `members_plan_suspended`. Retour en Business avec le marqueur : seuls
+        les membres `plan_downgrade` sont réactivés, `members_plan_restored`.
+        Lecture rapide sans verrou, puis décision revue sous verrou de la
+        boutique : deux réconciliations concurrentes n'écrivent qu'une fois.
+        """
+        await self.repo.set_store_context(store_id)
+        subscriptions = SubscriptionService(self.db)
+        allowed = await subscriptions.allows(store_id, Feature.employees)
+        if allowed:
+            if await self.repo.plan_suspended_at(store_id) is None:
+                return
+        elif not await self.repo.has_active_employees(store_id):
+            return
+
+        suspended = await self.repo.plan_suspended_at(store_id, for_update=True)
+        activity = ActivityService(self.db)
+        if not allowed and await self.repo.has_active_employees(store_id):
+            ended_at = await subscriptions.feature_ended_at(store_id, Feature.employees)
+            version = await self.repo.bump_roster_version(store_id)
+            members = await self.repo.suspend_employees(
+                store_id, ended_at or datetime.now(UTC), version
+            )
+            await self.repo.set_plan_suspended_at(store_id, suspended or datetime.now(UTC))
+            await activity.record(
+                store_id,
+                ActivityEvent.MEMBERS_PLAN_SUSPENDED,
+                details={
+                    "members": [str(m) for m in members],
+                    "ended_at": (ended_at or datetime.now(UTC)).isoformat(),
+                },
+            )
+        elif allowed and suspended is not None:
+            version = await self.repo.bump_roster_version(store_id)
+            members = await self.repo.restore_employees(store_id, version)
+            await self.repo.set_plan_suspended_at(store_id, None)
+            await activity.record(
+                store_id,
+                ActivityEvent.MEMBERS_PLAN_RESTORED,
+                details={"members": [str(m) for m in members]},
+            )
+        await self.repo.flush()
 
     async def _require_devices_up_to_date(self) -> None:
         if settings.members_min_app_build == 0:
@@ -359,7 +409,11 @@ class PinService:
     async def open_session(
         self, account_id: UUID, store_id: UUID, device_id: UUID, member_id: UUID, pin: str
     ) -> schemas.OperatorTokenResponse:
-        """Vérifie le PIN (barème en base) et ouvre une session d'opérateur."""
+        """Vérifie le PIN (barème en base) et ouvre une session d'opérateur.
+
+        La formule est réconciliée d'abord : un employé suspendu n'ouvre rien.
+        """
+        await MemberService(self.db).reconcile_plan(store_id)
         member = await self._authenticate(store_id, device_id, member_id, pin)
         return await self._session(account_id, store_id, device_id, member)
 
@@ -376,6 +430,7 @@ class PinService:
         5 codes faux, le code est effacé (le propriétaire en génère un autre).
         """
         _check_strength(request.pin)
+        await MemberService(self.db).reconcile_plan(store_id)
         member = await self.repo.get_by_id(request.member_id, for_update=True)
         now = datetime.now(UTC)
         if (
