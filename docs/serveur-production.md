@@ -131,7 +131,7 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 ### 2026-12-05 — réconciliation horaire des formules (Business, phase 7b)
 
 - Script `scripts/reconcile-plans.sh`, planifié dans la **crontab de `deploy`** (minute 17, toutes les heures), journal `/home/deploy/logs/reconcile-<env>.log` ; runbook, « Réconciliation horaire des formules ». `/etc/cron.d` exige sudo avec mot de passe : non utilisé pour cette tâche.
-- Staging : ligne installée après la fusion de la phase 7b (voir l'entrée suivante). Production : à installer au déploiement de la formule Business.
+- Staging : ligne installée le 2026-12-06 dans la crontab de `deploy` (`17 * * * * /home/deploy/pos-mobile-staging/scripts/reconcile-plans.sh staging >> /home/deploy/logs/reconcile-staging.log 2>&1`), testée avec l'environnement minimal de cron (`reconcile-plans staging OK`) et par la recette de la phase 7b (période Business expirée → employé `plan_downgrade`, puis réactivé). Production : à installer au déploiement de la formule Business.
 
 ### À faire
 
