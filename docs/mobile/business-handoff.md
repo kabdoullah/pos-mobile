@@ -2,6 +2,8 @@
 
 Ce document décrit, phase par phase, ce que le backend de la formule Business change pour l'app (`pos-mobile-app`). Il est mis à jour à chaque phase livrée.
 
+**Architecture de l'app pour la phase 8** (où placer chaque contrat ci-dessous, découpage en PR, tests) : `docs/mobile/business-phase8-flutter.md`.
+
 Références : ADR-0019 (`docs/adr/0019-membres-appareils-operateurs.md`), ADR-0020 (`docs/adr/0020-pin-des-membres.md`), ADR-0021 (`docs/adr/0021-roles-et-permissions.md`), codes d'erreur (`docs/error-mapping.md`), Swagger (`/docs`).
 
 **Ordre de déploiement :** le backend d'une phase est en production avant la version de l'app qui s'en sert. Toutes les phases restent compatibles avec l'app actuelle (1.4.x) : rien n'est obligatoire tant que `LEGACY_REFRESH_UNTIL` n'est pas fixé (voir la phase 3).
@@ -14,6 +16,10 @@ Références : ADR-0019 (`docs/adr/0019-membres-appareils-operateurs.md`), ADR-0
 | 4 — PIN par membre, sessions d'opérateur | livré | PIN à 6 chiffres vérifié par le serveur, vérificateur local par membre, migration du PIN du propriétaire, session de 12 h au plus |
 | 5 — Rôles et permissions | livré | Afficher l'interface selon `member.permissions` ; `403 PERMISSION_DENIED` → recharger le profil |
 | 6a — Auteur des opérations | livré (staging) | Enveloppe `author` et `device_seq` sur chaque opération, en-têtes de contact, `min_next_seq`, écran « Opérations refusées », ventes du caissier |
+| 6b — Opérations hors ligne d'un membre désactivé ou d'un appareil révoqué | livré (staging) | Nouveaux codes de refus, écran « Opérations à vérifier » |
+| 7a — Gestion des employés | livré (staging) | Écran « Employés », delta `roster` appliqué sur chaque appareil, `DEVICES_OUTDATED` |
+| 7b — Déclassement de formule, jeton d'appareil seul | livré (staging) | Motif `plan_downgrade`, `OPERATOR_SESSION_REQUIRED`, catalogue poussé avec une session d'opérateur |
+| 8 — Interface Flutter, appareil partagé | — | Tout ce qui précède, plus le choix du profil, l'activation, la passation de caisse et la limite de 7 jours : voir `business-phase8-flutter.md` |
 
 ---
 
