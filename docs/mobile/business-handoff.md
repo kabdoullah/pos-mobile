@@ -468,6 +468,7 @@ Dans les réponses de lot, un statut **`rejected`** (désormais aussi pour les v
 
 - Ventes, retours, mouvements : `performed_by_member_id`, `attribution_status` (`verified`, `legacy` ; `offline_window` arrive en phase 6b). Sessions de caisse : `opened_by_member_id`, `closed_by_member_id`.
 - Le reçu PDF du serveur imprime le nom de l'**employé** vendeur ; pour le propriétaire, le nom du compte comme avant. Le reçu Bluetooth de l'app doit suivre la même règle (nom du membre de l'enveloppe, sauf propriétaire).
+- La même règle vaut pour le **reçu de retour**, produit par l'app seule (le serveur n'en génère pas) : nom du membre auteur du retour (enveloppe `author`, `performed_by_member_id` de `SaleReturnResponse`), et pour le propriétaire le nom des Réglages comme avant. Jamais le nom du vendeur de la vente d'origine.
 - Caissier : `GET /sales`, `/sales/today/summary`, `/sales/{id}`, `/sales/{id}/receipt` ne portent que sur **ses ventes du jour** (une autre vente : 404). Afficher « Mes ventes du jour ».
 
 ### 7. Phase 6b
