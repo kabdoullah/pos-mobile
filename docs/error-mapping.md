@@ -110,6 +110,13 @@ Map these `code` + `detail` combinations to French UI messages on the frontend.
 | `You do not have permission to do this.` | `PERMISSION_DENIED` | — | 403 when the AUTHOR's role lacks the permission. Sync: `rejected`, `permission_denied` |
 | `Update the app to record operations in a store with employees.` | `UPGRADE_REQUIRED` | — | 426. Operation without `author` in a store with several active members: the whole sync batch fails. Ask for an app update |
 
+Device events (`POST /sync/activity`, phase 9) are rejected with the same author codes, plus:
+
+| `error_code` | Meaning |
+|---|---|
+| `member_not_in_store` | `details.from_member_id` or `details.to_member_id` is not a member of this store |
+| `cash_session_not_found` | `cash_handover_skipped` cites a cash session the server does not have: push the cash session opening first |
+
 A `rejected` operation is final: move it to « Opérations refusées », never resend it.
 
 ---

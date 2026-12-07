@@ -15,6 +15,18 @@ from app.core.exceptions import (
     UpgradeRequiredError,
 )
 from app.core.pagination import decode_cursor, encode_cursor
+from app.core.permissions import Permission
+from app.modules.activity.schemas import (
+    ActivityBatchSyncRequest,
+    ActivityBatchSyncResponse,
+    ActivityEvent,
+    ActivitySyncResult,
+    ActivitySyncResultStatus,
+    CashHandoverSkippedEvent,
+    DeviceEvent,
+    OperatorSwitchedEvent,
+)
+from app.modules.activity.service import ActivityService
 from app.modules.attribution.service import AttributionService
 from app.modules.cash_register.service import CashSessionService
 from app.modules.catalog.models import Category, Product
@@ -22,6 +34,7 @@ from app.modules.catalog.repository import CategoryRepository, ProductRepository
 from app.modules.catalog.schemas import CategoryResponse, ProductResponse
 from app.modules.catalog.service import CategoryService
 from app.modules.inventory.service import InventoryService
+from app.modules.members.service import MemberService
 from app.modules.returns.exceptions import ReturnRejectedError
 from app.modules.returns.schemas import SaleReturnResponse
 from app.modules.returns.service import ReturnService
@@ -56,6 +69,15 @@ _CASH_SESSION_NOT_FOUND = "cash session not found"
 
 class _CashSessionNotFoundError(Exception):
     """Sentinelle interne : session de caisse citée invisible pour la boutique."""
+
+
+class _DeviceEventRejectedError(Exception):
+    """Refus définitif d'un événement de l'appareil (cible ou session invalide)."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
 
 
 # Ordre du pull : une catégorie arrive toujours avant ses produits, une vente
@@ -96,6 +118,7 @@ class SyncService:
         self.inventory_service = InventoryService(db)
         self.subscriptions = SubscriptionService(db)
         self.cash_session_service = CashSessionService(db)
+        self.activity = ActivityService(db)
 
     async def _record_anomaly(
         self, store_id: UUID, exc: AttributionRejectedError | PermissionDeniedError
@@ -275,6 +298,97 @@ class SyncService:
                     )
                 )
         return ReturnsBatchSyncResponse(processed=len(results), results=results)
+
+    async def sync_activity_batch(
+        self, store_id: UUID, payload: ActivityBatchSyncRequest, *, actor: Actor
+    ) -> ActivityBatchSyncResponse:
+        """Événements de l'appareil (phase 9) : changement d'opérateur, PIN bloqué,
+        passation ignorée.
+
+        Idempotence par id AVANT le contrôle d'auteur (un renvoi n'est jamais
+        refusé), puis auteur contrôlé comme une opération (`store.view` : tout
+        membre). Pas de contrôle de formule : un appareil déclassé doit pouvoir
+        vider sa file.
+        """
+        results: list[ActivitySyncResult] = []
+        for event in payload.events:
+            try:
+                async with self.db.begin_nested():
+                    if await self.activity.exists(event.id):
+                        results.append(
+                            ActivitySyncResult(
+                                id=event.id, status=ActivitySyncResultStatus.already_exists
+                            )
+                        )
+                        continue
+                    author = await AttributionService(self.db).resolve(
+                        actor, event.author, Permission.STORE_VIEW
+                    )
+                    target, details = await self._device_event_target(event)
+                    await self.activity.record_device_event(
+                        store_id,
+                        event.id,
+                        ActivityEvent(event.event_type),
+                        author,
+                        occurred_at=event.occurred_at,
+                        target_member_id=target,
+                        details=details,
+                    )
+                results.append(
+                    ActivitySyncResult(id=event.id, status=ActivitySyncResultStatus.created)
+                )
+            except (AttributionRejectedError, PermissionDeniedError) as exc:
+                logger.info("activity_sync_rejected", event_id=str(event.id), code=exc.code)
+                await self._record_anomaly(store_id, exc)
+                results.append(
+                    ActivitySyncResult(
+                        id=event.id,
+                        status=ActivitySyncResultStatus.rejected,
+                        error_code=exc.code.lower(),
+                        error=exc.message,
+                    )
+                )
+            except _DeviceEventRejectedError as exc:
+                logger.info("activity_sync_rejected", event_id=str(event.id), code=exc.code)
+                results.append(
+                    ActivitySyncResult(
+                        id=event.id,
+                        status=ActivitySyncResultStatus.rejected,
+                        error_code=exc.code,
+                        error=exc.message,
+                    )
+                )
+            except Exception as exc:
+                logger.warning("activity_sync_failed", event_id=str(event.id), error=str(exc))
+                results.append(
+                    ActivitySyncResult(
+                        id=event.id, status=ActivitySyncResultStatus.failed, error=str(exc)
+                    )
+                )
+        return ActivityBatchSyncResponse(processed=len(results), results=results)
+
+    async def _device_event_target(self, event: DeviceEvent) -> tuple[UUID | None, dict[str, Any]]:
+        """Membre visé et détails (liste blanche) d'un événement de l'appareil.
+
+        Refus définitif si la cible n'est pas un membre de la boutique, ou si la
+        session de caisse d'une passation ignorée est inconnue.
+        """
+        target: UUID | None
+        if isinstance(event, OperatorSwitchedEvent):
+            target = event.details.from_member_id
+        elif isinstance(event, CashHandoverSkippedEvent):
+            target = event.details.to_member_id
+            if not await self.cash_session_service.exists(event.details.cash_session_id):
+                raise _DeviceEventRejectedError(
+                    "cash_session_not_found", "Cash session not found in this store."
+                )
+        else:
+            target = None
+        if target is not None and not await MemberService(self.db).belongs_to_store(target):
+            raise _DeviceEventRejectedError(
+                "member_not_in_store", "Target member is not a member of this store."
+            )
+        return target, event.details.model_dump(mode="json", exclude_none=True)
 
     async def _apply_product_changes(
         self, product: Product, payload: ProductSyncRequest, user_id: UUID | None
