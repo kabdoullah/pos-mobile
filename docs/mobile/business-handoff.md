@@ -21,6 +21,7 @@ Références : ADR-0019 (`docs/adr/0019-membres-appareils-operateurs.md`), ADR-0
 | 7b — Déclassement de formule, jeton d'appareil seul | livré (staging) | Motif `plan_downgrade`, `OPERATOR_SESSION_REQUIRED`, catalogue poussé avec une session d'opérateur |
 | 8 — Interface Flutter, appareil partagé | — | Tout ce qui précède, plus le choix du profil, l'activation, la passation de caisse et la limite de 7 jours : voir `business-phase8-flutter.md` |
 | 9 — Journal d'activité | livré (staging) | Envoyer la file d'événements (`POST /sync/activity`) ; écran « Activité » (`GET /activity`) |
+| 10 — Validation globale | livré (staging) | Heure du téléphone en avance : plus de 422 (voir « Phase 10 ») |
 
 ---
 
@@ -662,3 +663,16 @@ Chaque ligne : `kind`, `event_type` (pour `event` : `product_updated`, `member_d
 2. Le gérant change un prix : `product_updated` avec l'ancien et le nouveau prix, à son nom. Une vente ne crée aucun événement catalogue.
 3. Caissier : « Activité » absente (403 `PERMISSION_DENIED`) ; boutique Starter : 403 `PLAN_REQUIRED`.
 4. Renvoyer la file : tout revient `already_exists`.
+
+## Phase 10 — Heure du téléphone en avance
+
+Avant : une vente, un retour ou une opération de caisse dont l'heure dépassait celle du serveur de plus de 5 min était refusée en 422 `VALIDATION_ERROR`, et **tout le lot** de `/sync/sales` (ou `/sync/returns`) avec elle : la file de l'appareil restait bloquée.
+
+Maintenant : l'opération est acceptée et enregistrée **à l'heure du serveur** (`created_at`, `opened_at`, `closed_at` de la réponse et de `/sync/changes`). Aucune action côté app, sauf :
+
+- ne plus traiter ce 422 comme un cas de l'horloge (s'il reste dans le code, il ne se produit plus) ;
+- l'heure renvoyée par le serveur peut différer de l'heure locale de l'opération : la reprendre de `/sync/changes` comme d'habitude, ne pas comparer les deux ;
+- un renvoi du même contenu reste `already_exists` / 200 (l'heure remplacée n'est pas comparée).
+
+Le classement hors ligne ne dépend toujours que de `device_seq` (§9.4), jamais de l'heure du téléphone. Une heure sans fuseau reste refusée en 422.
+

@@ -188,7 +188,7 @@ class CashSessionService:
         if (
             stored.device_id != payload.device_id
             or stored.opening_amount != payload.opening_amount
-            or stored.opened_at != payload.opened_at
+            or (not payload.clock_adjusted and stored.opened_at != payload.opened_at)
             or await self._stored_count(stored.id, "opening") != count_key(payload.opening_count)
         ):
             raise IdempotencyConflictError(
@@ -305,7 +305,7 @@ class CashSessionService:
         if session.status == "closed":
             if (
                 session.counted_amount == payload.counted_amount
-                and session.closed_at == payload.closed_at
+                and (payload.clock_adjusted or session.closed_at == payload.closed_at)
                 and await self._stored_count(session.id, "closing")
                 == count_key(payload.closing_count)
             ):

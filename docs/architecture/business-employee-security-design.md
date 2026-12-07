@@ -1383,7 +1383,7 @@ Chaque ligne confronte une décision validée à ce que fait le code aujourd'hui
 | O1 | A vend hors ligne, B se connecte, synchro avec le jeton d'appareil | vente attribuée à A | `test_attribution.py::test_retours_pousses_avec_le_jeton_d_appareil` ; `test_activity.py::test_activite_sans_duplication_filtres_et_pages` |
 | O2 | X désactivé ; l'appareil (dernier contact `seq=100`) a fait des opérations de X avec `seq` 90, 110 ; synchro | 90 `verified`, 110 `offline_window` | `test_offline_classification.py::test_desactivation_classement` |
 | O3 | après application de la nouvelle version des membres, une app modifiée envoie une opération de X avec `seq > h1` | `rejected member_disabled`, anomalie journalisée | `test_offline_classification.py` : `test_desactivation_classement`, `test_anomalie_conservee_sur_route_directe` |
-| O4 | O2 avec l'heure du téléphone avancée d'un an | même classement | `test_offline_classification.py::test_desactivation_classement` (heure −30 j et +4 min). Au-delà de +5 min, la vente est refusée à la validation (règle antérieure à Business) : voir §18 |
+| O4 | O2 avec l'heure du téléphone avancée d'un an | même classement | `test_business_scenarios.py::test_o4_horloge_avancee_d_un_an` (+1 an : acceptée à l'heure du serveur, même classement) ; `test_offline_classification.py::test_desactivation_classement` (−30 j, +4 min) |
 | O5 | appareil révoqué hors ligne, réenrôlé, récupération de la file | opérations avant le contact acceptées (`verified` / `offline_window`) | `test_offline_classification.py::test_revocation_classement_et_recuperation` |
 | O6 | ancienne app, boutique à un seul membre | `legacy`, attribuée au propriétaire | `test_attribution.py::test_ancienne_app_seul_membre_legacy` |
 | O7 | ancienne app, boutique à deux membres | 426 | `test_attribution.py::test_ancienne_app_plusieurs_membres_426` |
@@ -1447,7 +1447,6 @@ Chaque décision TD-1 à TD-11 a ses tests et son critère d'acceptation au §19
 | La perte du poivre invalide tous les PIN ; sa fuite avec la base rend les PIN cassables | TD-2 : le poivre est hors de la base | sauvegarde séparée, procédure de rotation par codes d'activation (runbook, « Poivre des PIN ») |
 | Les fonctions `SECURITY DEFINER` s'exécutent avec les droits de `pos`, superutilisateur | TD-7 : pas de nouveau rôle en production | `EXECUTE` réservé à `pos_app`, `search_path` fixé, corps SQL fixe, contrôle automatisé en CI et par `check-db-roles.sh` |
 | Le premier usage d'un membre sur un appareil exige le réseau | aucune diffusion de vérificateurs (§6.2) | message clair ; premier PIN fait en ligne à la création |
-| Une opération dont l'heure du téléphone dépasse celle du serveur de plus de 5 min est refusée à la validation (422), et tout son lot de synchronisation avec elle (règle antérieure à Business, ventes, retours, caisse) | l'heure du téléphone sert aux rapports du jour ; le classement, lui, n'en dépend jamais (§9.4) | constaté en phase 10, à trancher : refus de l'opération seule ou acceptation avec l'heure serveur |
 
 ---
 

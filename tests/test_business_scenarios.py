@@ -9,7 +9,9 @@ scénario à son test ; ce fichier couvre ceux qui n'en avaient pas :
   d'appareil, jetons) dans les logs d'un parcours complet ;
 - K3 : modifications concurrentes de membres → roster_version strictement
   croissante (verrou de la ligne stores) ;
-- K4 : ventes simultanées sur plusieurs connexions → numéros de reçu uniques.
+- K4 : ventes simultanées sur plusieurs connexions → numéros de reçu uniques ;
+- O4 : heure du téléphone avancée d'un an → même classement, vente acceptée à
+  l'heure du serveur sans bloquer le reste du lot.
 
 Les scénarios de concurrence tournent sous pos_app (RLS active), sur des
 connexions distinctes et des données validées.
@@ -17,6 +19,7 @@ connexions distinctes et des données validées.
 
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -30,6 +33,7 @@ from app.modules.members.schemas import MemberUpdate
 from app.modules.members.service import MemberService
 from tests.conftest import _TEST_DB_URL
 from tests.factories import create_user_with_store
+from tests.test_attribution import _author, _push, _sale
 from tests.test_devices import _PASSWORD, _bearer, _refresh, _step_up
 from tests.test_member_pin import (
     _OTHER_PIN,
@@ -221,3 +225,31 @@ async def test_k4_numeros_de_recu_uniques_en_concurrence(db_engine: Any) -> None
         await engine.dispose()
 
     assert sorted(numbers) == list(range(1, 21))
+
+
+# --- O4 ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_o4_horloge_avancee_d_un_an(client: AsyncClient, db_session: AsyncSession) -> None:
+    ctx = await _owner_device(client, db_session)
+    ahead = _sale(_author(ctx, 1), created_at=datetime.now(UTC) + timedelta(days=365))
+    normal = _sale(_author(ctx, 2))
+
+    r = await _push(client, ctx["access_token"], ahead, normal)
+
+    assert r.status_code == 200, r.text
+    assert [(x["status"], x.get("error_code")) for x in r.json()["results"]] == [
+        ("created", None),
+        ("created", None),
+    ]
+    stored, status = (
+        await db_session.execute(
+            text("SELECT created_at, attribution_status FROM sales WHERE id = :id"),
+            {"id": ahead["id"]},
+        )
+    ).one()
+    assert abs(stored - datetime.now(UTC)) < timedelta(minutes=1)
+    assert status == "verified"
+    replay = await _push(client, ctx["access_token"], ahead)
+    assert replay.json()["results"][0]["status"] == "already_exists"

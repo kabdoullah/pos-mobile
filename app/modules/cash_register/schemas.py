@@ -1,6 +1,6 @@
 """Schémas Pydantic du module cash_register (ADR-0015)."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -9,6 +9,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     StrictInt,
     ValidationInfo,
     field_validator,
@@ -17,20 +18,8 @@ from pydantic import (
 
 from app.core.attribution import OperationAuthor
 from app.core.pagination import CursorPage
+from app.core.validators import bound_client_time
 from app.modules.cash_register.models import CASH_IN_REASONS, CASH_OUT_REASONS
-
-# Même tolérance d'horloge client que SaleCreate.
-_CLOCK_DRIFT_SECONDS = 300
-
-
-def check_client_timestamp(value: datetime, field: str) -> datetime:
-    """Horodatage client : fuseau obligatoire, au plus 5 min dans le futur."""
-    if value.tzinfo is None:
-        raise ValueError(f"{field} must be timezone-aware")
-    if value > datetime.now(UTC) + timedelta(seconds=_CLOCK_DRIFT_SECONDS):
-        raise ValueError(f"{field} cannot be more than 5 minutes in the future")
-    return value
-
 
 # Coupures FCFA acceptées par la billetterie (ADR-0016), gamme BCEAO. Même
 # liste que `fcfaDenominations` côté Flutter : ajouter une coupure ici AVANT de
@@ -109,11 +98,19 @@ class CashSessionOpen(BaseModel):
     )
     # Auteur (phase 6) : absent des anciennes versions de l'app.
     author: OperationAuthor | None = None
+    # Heure du téléphone remplacée par celle du serveur (trop d'avance) : un
+    # renvoi ne peut pas être comparé sur l'heure.
+    _clock_adjusted: bool = PrivateAttr(default=False)
 
-    @field_validator("opened_at")
-    @classmethod
-    def check_opened_at(cls, v: datetime) -> datetime:
-        return check_client_timestamp(v, "opened_at")
+    @model_validator(mode="after")
+    def bound_opened_at(self) -> "CashSessionOpen":
+        self.opened_at, self._clock_adjusted = bound_client_time(self.opened_at, "opened_at")
+        return self
+
+    @property
+    def clock_adjusted(self) -> bool:
+        """`opened_at` vient du serveur, pas du téléphone."""
+        return self._clock_adjusted
 
     @field_validator("opening_count")
     @classmethod
@@ -162,7 +159,7 @@ class CashMovementCreate(BaseModel):
     @field_validator("created_at")
     @classmethod
     def check_created_at(cls, v: datetime) -> datetime:
-        return check_client_timestamp(v, "created_at")
+        return bound_client_time(v, "created_at")[0]
 
 
 class CashSessionClose(BaseModel):
@@ -192,10 +189,18 @@ class CashSessionClose(BaseModel):
     ) -> list[CashCountLineIn] | None:
         return check_count(v, info.data.get("counted_amount"), "closing_count")
 
-    @field_validator("closed_at")
-    @classmethod
-    def check_closed_at(cls, v: datetime) -> datetime:
-        return check_client_timestamp(v, "closed_at")
+    # Voir CashSessionOpen._clock_adjusted.
+    _clock_adjusted: bool = PrivateAttr(default=False)
+
+    @model_validator(mode="after")
+    def bound_closed_at(self) -> "CashSessionClose":
+        self.closed_at, self._clock_adjusted = bound_client_time(self.closed_at, "closed_at")
+        return self
+
+    @property
+    def clock_adjusted(self) -> bool:
+        """`closed_at` vient du serveur, pas du téléphone."""
+        return self._clock_adjusted
 
 
 class CashSessionResponse(BaseModel):

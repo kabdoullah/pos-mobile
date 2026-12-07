@@ -793,7 +793,7 @@ async def test_store_cannot_see_or_open_on_session_of_another_store(
 
 
 @pytest.mark.asyncio
-async def test_negative_opening_amount_and_future_opened_at_are_422(
+async def test_negative_opening_amount_and_naive_opened_at_are_422(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
     _, _, headers = await _http_store(db_session, "cash-api-422@test.com")
@@ -801,14 +801,6 @@ async def test_negative_opening_amount_and_future_opened_at_are_422(
     negative = await client.post(_CASH_URL, json=_open_payload(amount="-1"), headers=headers)
     assert negative.status_code == 422
     assert negative.json()["field"] == "opening_amount"
-
-    future = await client.post(
-        _CASH_URL,
-        json=_open_payload(opened_at=datetime.now(UTC) + timedelta(minutes=10)),
-        headers=headers,
-    )
-    assert future.status_code == 422
-    assert future.json()["code"] == "VALIDATION_ERROR"
 
     naive = _open_payload()
     naive["opened_at"] = datetime.now().replace(tzinfo=None).isoformat()
@@ -1028,10 +1020,6 @@ async def test_other_reason_requires_note_and_amount_must_be_positive(
         (_movement_payload("cash_in", reason="expense"), "reason"),
         (_movement_payload("cash_out", reason="top_up"), "reason"),
         (_movement_payload("transfer"), "type"),
-        (
-            _movement_payload(created_at=datetime.now(UTC) + timedelta(minutes=10)),
-            "created_at",
-        ),
     ]
     for payload, field in invalid:
         response = await _post_movement(client, headers, session_id, payload)
@@ -1375,7 +1363,6 @@ async def test_close_payload_validation(client: AsyncClient, db_session: AsyncSe
     invalid = [
         (_close_payload("-1", client_expected="10000"), "counted_amount"),
         (without_client_expected, "client_expected_amount"),
-        (_close_payload(closed_at=datetime.now(UTC) + timedelta(minutes=10)), "closed_at"),
         # Session ouverte il y a quelques instants : clôture la veille impossible.
         (_close_payload(closed_at=datetime.now(UTC) - timedelta(days=1)), "closed_at"),
     ]
@@ -1808,3 +1795,31 @@ async def test_sync_returns_db_error_on_session_lookup_is_failed_not_rejected(
     assert result.error_code is None
     # La transaction reste utilisable après le rollback du SAVEPOINT.
     assert (await db_session.execute(text("SELECT 1"))).scalar() == 1
+
+
+@pytest.mark.asyncio
+async def test_heure_du_telephone_en_avance_remplacee_par_celle_du_serveur(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Plus de 5 min d'avance : accepté à l'heure du serveur, renvoi sans conflit."""
+    _, _, headers = await _http_store(db_session, "cash-clock-ahead@test.com")
+    ahead = datetime.now(UTC) + timedelta(days=365)
+
+    payload = _open_payload(opened_at=ahead)
+    opened = await client.post(_CASH_URL, json=payload, headers=headers)
+    assert opened.status_code == 201, opened.text
+    opened_at = datetime.fromisoformat(opened.json()["opened_at"])
+    assert abs(opened_at - datetime.now(UTC)) < timedelta(minutes=1)
+    retry = await client.post(_CASH_URL, json=payload, headers=headers)
+    assert retry.status_code == 200, retry.text
+
+    movement = await _post_movement(
+        client, headers, payload["id"], _movement_payload(created_at=ahead)
+    )
+    assert movement.status_code == 201, movement.text
+
+    close = _close_payload("21500", closed_at=ahead)
+    closed = await _post_close(client, headers, payload["id"], close)
+    assert closed.status_code == 200, closed.text
+    replay = await _post_close(client, headers, payload["id"], close)
+    assert replay.status_code == 200, replay.text
