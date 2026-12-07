@@ -87,7 +87,8 @@ class PinInitializeRequest(BaseModel):
 class PinChangeRequest(BaseModel):
     """Changement de PIN : avec le PIN actuel, ou (propriétaire) avec X-Step-Up-Token."""
 
-    current_pin: Pin | None = None
+    # Pas `Pin | None` : un Field dans un membre d'union perd `repr=False`.
+    current_pin: str | None = Field(None, pattern=PIN_PATTERN, repr=False)
     new_pin: Pin
 
 

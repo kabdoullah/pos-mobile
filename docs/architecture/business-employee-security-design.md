@@ -1359,46 +1359,48 @@ Chaque ligne confronte une décision validée à ce que fait le code aujourd'hui
 
 ### 17.1 Sécurité (serveur, sous `pos_app`)
 
-| # | Scénario | Attendu |
-|---|---|---|
-| S1 | login, refresh et `POST /stores` sous `pos_app` | jeton avec `store_id` |
-| S2 | membre de la boutique B cité dans une vente de la boutique A | refus par la FK composite |
-| S3 | `GET /stores/me/members` avec le jeton de A | seulement les membres de A |
-| S4 | `active_membership_for_user(A)`, puis appel de la même fonction par un rôle autre que `pos_app` | seulement l'appartenance active de A ; `permission denied` pour l'autre rôle |
-| S5 | refresh rejoué après rotation (hors grâce) | appareil révoqué, 401, journal |
-| S6 | refresh avec un préfixe `store_id` d'une autre boutique | 401, aucune fuite |
-| S7 | appareil révoqué, jeton d'accès encore valide | 401 à la requête suivante |
-| S8 | 10 PIN faux en ligne, puis redémarrage de l'API | toujours bloqué |
-| S9 | caissier : `POST /inventory/movements` par appel direct | 403 `PERMISSION_DENIED` |
-| S10 | rétrogradation manager → cashier pendant la session | 403 à la requête suivante (rôle relu en base) |
-| S11 | gestion des membres sans step-up | 403 `STEP_UP_REQUIRED` |
-| S12 | tentative de désactivation ou de rétrogradation du propriétaire | 403 |
-| S13 | `DELETE /users/me` par un membre non propriétaire | 403 |
-| S14 | recherche de PIN, mot de passe ou secret dans les logs capturés d'une suite complète | aucune occurrence |
+| # | Scénario | Attendu | Test |
+|---|---|---|---|
+| S1 | login, refresh et `POST /stores` sous `pos_app` | jeton avec `store_id` | `test_store_owner_lookup_rls.py` : `test_login_sous_rls_le_token_porte_la_boutique`, `test_creation_de_boutique_sous_rls` |
+| S2 | membre de la boutique B cité dans une vente de la boutique A | refus par la FK composite | `test_business_scenarios.py::test_s2_…` (base) ; `test_attribution.py::test_refus_de_l_auteur` (API) |
+| S3 | `GET /stores/me/members` avec le jeton de A | seulement les membres de A | `test_members_management.py::test_isolation` |
+| S4 | `active_membership_for_user(A)`, puis appel de la même fonction par un rôle autre que `pos_app` | seulement l'appartenance active de A ; `permission denied` pour l'autre rôle | `test_store_members.py` : `test_active_membership_for_user_droits`, `…_limitee_au_compte_et_aux_actifs` |
+| S5 | refresh rejoué après rotation (hors grâce) | appareil révoqué, 401, journal | `test_devices.py::test_reutilisation_apres_le_delai_revoque_l_appareil` |
+| S6 | refresh avec un préfixe `store_id` d'une autre boutique | 401, aucune fuite | `test_devices.py::test_secret_inconnu_ou_boutique_falsifiee_sans_revocation` |
+| S7 | appareil révoqué, jeton d'accès encore valide | 401 à la requête suivante | `test_devices.py::test_toutes_les_routes_protegees_refusent_un_appareil_revoque` |
+| S8 | 10 PIN faux en ligne, puis redémarrage de l'API | toujours bloqué | `test_member_pin.py::test_bareme_progressif_persistant` (compteur et blocage en base, aucun état en mémoire) |
+| S9 | caissier : `POST /inventory/movements` par appel direct | 403 `PERMISSION_DENIED` | `test_permissions.py::test_chaque_route_refuse_exactement_les_roles_sans_permission` |
+| S10 | rétrogradation manager → cashier pendant la session | 403 à la requête suivante (rôle relu en base) | `test_permissions.py::test_le_role_relu_en_base_prime_sur_le_jeton` |
+| S11 | gestion des membres sans step-up | 403 `STEP_UP_REQUIRED` | `test_members_management.py::test_step_up_et_permissions` |
+| S12 | tentative de désactivation ou de rétrogradation du propriétaire | 403 | `test_members_management.py::test_modification_et_desactivation` (`OWNER_NOT_EDITABLE`) |
+| S13 | `DELETE /users/me` par un membre non propriétaire | 403 | `test_permissions.py` (matrice : `store.delete`) |
+| S14 | recherche de PIN, mot de passe ou secret dans les logs capturés d'une suite complète | aucune occurrence | `test_business_scenarios.py::test_s14_…` ; `test_member_pin.py::test_aucun_pin_ni_code_dans_les_logs` |
 
 ### 17.2 Hors ligne et attribution
 
-| # | Scénario | Attendu |
-|---|---|---|
-| O1 | A vend hors ligne, B se connecte, synchro avec le jeton d'appareil | vente attribuée à A |
-| O2 | X désactivé ; l'appareil (dernier contact `seq=100`) a fait des opérations de X avec `seq` 90, 110 ; synchro | 90 `verified`, 110 `offline_window` |
-| O3 | après application de la nouvelle version des membres, une app modifiée envoie une opération de X avec `seq > h1` | `rejected member_disabled`, anomalie journalisée |
-| O4 | O2 avec l'heure du téléphone avancée d'un an | même classement |
-| O5 | appareil révoqué hors ligne, réenrôlé, récupération de la file | opérations avant le contact acceptées (`verified` / `offline_window`) |
-| O6 | ancienne app, boutique à un seul membre | `legacy`, attribuée au propriétaire |
-| O7 | ancienne app, boutique à deux membres | 426 |
-| O8 | même vente envoyée deux fois | `already_exists` |
-| O9 | réponse du refresh perdue, nouvel essai dans les 2 min | nouvelle rotation, pas de révocation |
-| O10 | `wipeBusinessData` puis nouvelle opération | `device_seq` ≥ `min_next_seq` |
+| # | Scénario | Attendu | Test |
+|---|---|---|---|
+| O1 | A vend hors ligne, B se connecte, synchro avec le jeton d'appareil | vente attribuée à A | `test_attribution.py::test_retours_pousses_avec_le_jeton_d_appareil` ; `test_activity.py::test_activite_sans_duplication_filtres_et_pages` |
+| O2 | X désactivé ; l'appareil (dernier contact `seq=100`) a fait des opérations de X avec `seq` 90, 110 ; synchro | 90 `verified`, 110 `offline_window` | `test_offline_classification.py::test_desactivation_classement` |
+| O3 | après application de la nouvelle version des membres, une app modifiée envoie une opération de X avec `seq > h1` | `rejected member_disabled`, anomalie journalisée | `test_offline_classification.py` : `test_desactivation_classement`, `test_anomalie_conservee_sur_route_directe` |
+| O4 | O2 avec l'heure du téléphone avancée d'un an | même classement | `test_business_scenarios.py::test_o4_horloge_avancee_d_un_an` (+1 an : acceptée à l'heure du serveur, même classement) ; `test_offline_classification.py::test_desactivation_classement` (−30 j, +4 min) |
+| O5 | appareil révoqué hors ligne, réenrôlé, récupération de la file | opérations avant le contact acceptées (`verified` / `offline_window`) | `test_offline_classification.py::test_revocation_classement_et_recuperation` |
+| O6 | ancienne app, boutique à un seul membre | `legacy`, attribuée au propriétaire | `test_attribution.py::test_ancienne_app_seul_membre_legacy` |
+| O7 | ancienne app, boutique à deux membres | 426 | `test_attribution.py::test_ancienne_app_plusieurs_membres_426` |
+| O8 | même vente envoyée deux fois | `already_exists` | `test_attribution.py::test_renvoi_jamais_refuse` |
+| O9 | réponse du refresh perdue, nouvel essai dans les 2 min | nouvelle rotation, pas de révocation | `test_devices.py::test_secret_precedent_dans_le_delai_de_grace` |
+| O10 | `wipeBusinessData` puis nouvelle opération | `device_seq` ≥ `min_next_seq` | `test_attribution.py::test_points_de_controle` (`min_next_seq`) ; allocation côté app (§17.4) |
 
 ### 17.3 Concurrence
 
-| # | Scénario | Attendu |
-|---|---|---|
-| K1 | 50 ajustements de stock parallèles sur deux appareils | somme exacte |
-| K2 | clôture à distance pendant que l'appareil pousse des ventes | ventes comptées ou `late_impact`, jamais perdues |
-| K3 | deux modifications concurrentes de membres dans une boutique | `roster_version` strictement croissante (sérialisation par la ligne `stores`) |
-| K4 | ventes simultanées sur deux appareils | numéros de reçu uniques |
+| # | Scénario | Attendu | Test |
+|---|---|---|---|
+| K1 | 50 ajustements de stock parallèles sur deux appareils | somme exacte | `test_offline_classification.py::test_cinquante_ajustements_de_stock_concurrents` |
+| K2 | clôture à distance pendant que l'appareil pousse des ventes | ventes comptées ou `late_impact`, jamais perdues | `test_cash_register.py::test_close_concurrent_with_sale_insert_counts_it_or_reports_it_late` |
+| K3 | deux modifications concurrentes de membres dans une boutique | `roster_version` strictement croissante (sérialisation par la ligne `stores`) | `test_business_scenarios.py::test_k3_modifications_concurrentes_des_membres` |
+| K4 | ventes simultanées sur deux appareils | numéros de reçu uniques | `test_business_scenarios.py::test_k4_numeros_de_recu_uniques_en_concurrence` |
+
+Phase 10 : chaque scénario renvoie à son test (fichiers sous `tests/`, sous `pos_app`).
 
 ### 17.4 Flutter
 
@@ -1442,7 +1444,7 @@ Chaque décision TD-1 à TD-11 a ses tests et son critère d'acceptation au §19
 | **Extraction de la base locale** : un caissier qui extrait la base Drift d'un appareil voit les ventes de tous les membres | TD-6 : un appareil partagé sert aussi au propriétaire, les données locales sont conservées | filtrage dans l'interface et par le serveur ; verrouillage de l'appareil ; `allowBackup=false` (C20) ; risque mentionné dans la documentation des commerçants Business |
 | Le PIN du propriétaire reste à 4 chiffres hors ligne tant que la migration n'est pas faite | TD-10 : ne jamais bloquer l'accès hors ligne à cause de la mise à jour | migration à la première connexion en ligne ; création d'employés impossible avant |
 | Une boutique sans activité peut garder des employés actifs jusqu'à une heure après la fin des droits Business | TD-3 : exécution horaire | vérification sur chaque requête importante, dont tout envoi de synchronisation |
-| La perte du poivre invalide tous les PIN ; sa fuite avec la base rend les PIN cassables | TD-2 : le poivre est hors de la base | sauvegarde séparée, procédure de rotation par codes d'activation (runbook, à écrire) |
+| La perte du poivre invalide tous les PIN ; sa fuite avec la base rend les PIN cassables | TD-2 : le poivre est hors de la base | sauvegarde séparée, procédure de rotation par codes d'activation (runbook, « Poivre des PIN ») |
 | Les fonctions `SECURITY DEFINER` s'exécutent avec les droits de `pos`, superutilisateur | TD-7 : pas de nouveau rôle en production | `EXECUTE` réservé à `pos_app`, `search_path` fixé, corps SQL fixe, contrôle automatisé en CI et par `check-db-roles.sh` |
 | Le premier usage d'un membre sur un appareil exige le réseau | aucune diffusion de vérificateurs (§6.2) | message clair ; premier PIN fait en ligne à la création |
 

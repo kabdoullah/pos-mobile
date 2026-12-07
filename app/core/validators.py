@@ -1,6 +1,7 @@
 """Validateurs partagés entre modules."""
 
 import re
+from datetime import UTC, datetime, timedelta
 
 import phonenumbers
 from phonenumbers import PhoneNumberType
@@ -35,3 +36,24 @@ def validate_mobile_number(value: str) -> str:
     if phonenumbers.number_type(parsed) not in _MOBILE_TYPES:
         raise ValueError("Phone number must be a mobile number.")
     return value
+
+
+# Avance tolérée de l'horloge du téléphone sur celle du serveur.
+CLIENT_CLOCK_DRIFT = timedelta(minutes=5)
+
+
+def bound_client_time(value: datetime, field: str) -> tuple[datetime, bool]:
+    """Heure du téléphone d'une opération : fuseau obligatoire.
+
+    Plus de 5 min d'avance sur le serveur : l'opération est acceptée avec
+    l'heure du serveur (renvoie `True`), jamais refusée. Un refus bloquerait
+    tout le lot de synchronisation et la file de l'appareil, alors que cette
+    heure n'est qu'informative (rapports du jour ; le classement hors ligne ne
+    l'utilise jamais, §9.4).
+    """
+    if value.tzinfo is None:
+        raise ValueError(f"{field} must be timezone-aware")
+    now = datetime.now(UTC)
+    if value > now + CLIENT_CLOCK_DRIFT:
+        return now, True
+    return value, False

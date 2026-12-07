@@ -1,7 +1,7 @@
 """Schémas Pydantic du module sales."""
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 from typing import Annotated
@@ -11,8 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.core.attribution import OperationAuthor
 from app.core.pagination import CursorPage
-
-_CLOCK_DRIFT_SECONDS = 300
+from app.core.validators import bound_client_time
 
 
 class PaymentMethod(StrEnum):
@@ -181,11 +180,7 @@ class SaleCreate(BaseModel):
                     f"cash_amount + mobile_money_amount = {mixed_total} != total_amount {self.total_amount}"
                 )
 
-        if self.created_at.tzinfo is None:
-            raise ValueError("created_at must be timezone-aware")
-        now = datetime.now(UTC)
-        if self.created_at > now + timedelta(seconds=_CLOCK_DRIFT_SECONDS):
-            raise ValueError("created_at cannot be more than 5 minutes in the future")
+        self.created_at, _ = bound_client_time(self.created_at, "created_at")
 
         return self
 

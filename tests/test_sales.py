@@ -279,7 +279,7 @@ async def test_create_sale_empty_items(client: AsyncClient, db_session: AsyncSes
 
 @pytest.mark.asyncio
 async def test_create_sale_future_created_at(client: AsyncClient, db_session: AsyncSession) -> None:
-    """created_at dans le futur (>5 min) → 422."""
+    """created_at à plus de 5 min dans le futur : vente acceptée à l'heure du serveur."""
     user = await _create_user(db_session, "sale-future@test.com")
     store = await _create_store(db_session, user.id)
     await db_session.commit()
@@ -291,7 +291,9 @@ async def test_create_sale_future_created_at(client: AsyncClient, db_session: As
         headers=_headers(user.id, store.id),
     )
 
-    assert response.status_code == 422
+    assert response.status_code == 201, response.text
+    stored = datetime.fromisoformat(response.json()["created_at"])
+    assert abs(stored - datetime.now(UTC)) < timedelta(minutes=1)
 
 
 @pytest.mark.asyncio

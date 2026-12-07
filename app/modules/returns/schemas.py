@@ -1,6 +1,6 @@
 """Schémas Pydantic du module returns (ADR-0010)."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
@@ -8,9 +8,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.attribution import OperationAuthor
+from app.core.validators import bound_client_time
 from app.modules.sales.schemas import Amount
-
-_CLOCK_DRIFT_SECONDS = 300
 
 
 class ReturnReason(StrEnum):
@@ -83,10 +82,7 @@ class SaleReturnCreate(BaseModel):
         if total != self.refund_amount:
             raise ValueError(f"refund_amount {self.refund_amount} != sum of items {total}")
 
-        if self.created_at.tzinfo is None:
-            raise ValueError("created_at must be timezone-aware")
-        if self.created_at > datetime.now(UTC) + timedelta(seconds=_CLOCK_DRIFT_SECONDS):
-            raise ValueError("created_at cannot be more than 5 minutes in the future")
+        self.created_at, _ = bound_client_time(self.created_at, "created_at")
         return self
 
 

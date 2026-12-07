@@ -278,7 +278,7 @@ Historique : `limit` de 1 à 100 (défaut 50), `device_id` optionnel, tri `opene
 
 **Montants** : chaînes décimales dans le JSON, dans les requêtes comme dans les réponses. Les montants stockés reviennent avec 2 décimales (`"25000"` envoyé revient `"25000.00"`) ; un total nul du résumé peut revenir `"0"`. Le client doit les parser en `Decimal` et ne jamais comparer les chaînes.
 
-**Horodatages client** : `opened_at` (ouverture), `created_at` (mouvement) et `closed_at` (clôture) doivent porter un fuseau horaire et ne pas dépasser `now + 5 min` côté serveur (même règle que les ventes), sinon `VALIDATION_ERROR`.
+**Horodatages client** : `opened_at` (ouverture), `created_at` (mouvement) et `closed_at` (clôture) doivent porter un fuseau horaire, sinon `VALIDATION_ERROR`. Une heure en avance de plus de 5 min sur le serveur n'est pas refusée : l'opération est enregistrée à l'heure du serveur, et un renvoi du même contenu reste idempotent (même règle pour `created_at` des ventes et des retours, depuis la phase 10 ; avant, `VALIDATION_ERROR` bloquait tout le lot de synchro).
 
 **Retry (idempotence)** : un même UUID renvoyé avec le même contenu donne 200 et la ressource existante. Les champs comparés sont :
 

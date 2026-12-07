@@ -476,6 +476,50 @@ tail -n 3 ~/logs/reconcile-prod.log   # « reconcile_plans_done checked=… fail
 
 En production, l'installer **après** le déploiement qui contient la phase 7b (le module `app.jobs` doit exister dans l'image). Une ligne `ÉCHEC` ou `failed>0` : lire `docker compose logs api` et le journal ; la boutique en échec est retentée à l'heure suivante et à sa prochaine requête.
 
+### Révocation d'urgence (Business)
+
+Le propriétaire fait tout depuis l'app ; le support n'intervient que s'il a perdu l'accès à son compte. Chaque action est journalisée (`store_activity_log`) et prend effet **à la requête suivante** de l'appareil ou du membre visé, sans attendre l'expiration des jetons.
+
+| Situation | Action | Effet |
+|---|---|---|
+| Téléphone perdu ou volé | Le propriétaire, connecté sur un autre appareil (ou après un login sur un appareil neuf) : « Appareils » → Révoquer (mot de passe redemandé, `POST /devices/{id}/revoke`) | 401 `DEVICE_REVOKED` à la requête suivante ; secret de rafraîchissement inutilisable. Les opérations faites hors ligne avant que l'appareil le sache arrivent en `offline_window` (« Opérations à vérifier »), les suivantes sont refusées |
+| Employé à couper (départ, soupçon) | « Employés » → Désactiver (`PATCH /members/{id}` `is_active: false`, step-up) | Session d'opérateur coupée aussitôt sur tous les appareils ; ses opérations suivantes refusées dès que l'appareil connaît la nouvelle liste |
+| PIN d'un employé connu d'un autre | Réinitialiser le PIN (`POST /members/{id}/pin/reset`) puis nouvelle activation | Sessions coupées, ancien PIN refusé en ligne et effacé des appareils au refresh |
+| Mot de passe du propriétaire compromis | Réinitialisation du mot de passe (« mot de passe oublié », ou lien généré par le support depuis le backoffice, ADR-0014) | Tous les jetons antérieurs refusés et **tous les appareils révoqués** ; le propriétaire se reconnecte et réenregistre ses appareils |
+| Fuite du `.env` (poivre) | Rotation de `PIN_PEPPER` (section « Poivre des PIN ») | Tous les PIN invalides |
+
+Vérification en lecture (staging ou production, compte `deploy`) :
+
+```bash
+docker compose exec -T postgres psql -U pos -d pos -c "
+  SELECT device_name, revoked_at, revoke_reason FROM store_devices
+  WHERE store_id = '<store_id>' ORDER BY enrolled_at;"
+docker compose exec -T postgres psql -U pos -d pos -c "
+  SELECT recorded_at, event_type, actor_member_id, target_member_id FROM store_activity_log
+  WHERE store_id = '<store_id>' ORDER BY recorded_at DESC LIMIT 20;"
+```
+
+Ne jamais révoquer ni modifier en SQL : passer par l'API (journal, `roster_version`, contrôles).
+
+### Lancement de Business en production
+
+Quand toutes les phases sont validées sur le staging. Business reste **hors vente** (`on_sale=False`) pendant tout le déploiement backend : rien ne change pour les boutiques existantes.
+
+1. PR `develop` → `main`, CI verte, fusion.
+2. Sur le serveur (`deploy`, `~/pos-mobile`) : `scripts/backup-now.sh` (migrations des phases 2 à 9).
+3. `PIN_PEPPER` dans `.env` (section « Poivre des PIN ») et sauvegarde hors du serveur et de B2 : l'API refuse de démarrer sans lui.
+4. Déployer : `git pull origin main` → `docker compose build api && docker compose up -d api` (migrations au démarrage). Contrôles :
+   - `docker compose logs --tail 50 api` sans erreur ;
+   - `docker compose exec -T postgres psql -U pos -d pos -Atc "SELECT version_num FROM alembic_version"` = dernière révision de `alembic/versions` ;
+   - `scripts/check-db-roles.sh` vert.
+5. Tâche horaire : ligne cron de `reconcile-plans.sh prod` (section « Réconciliation horaire des formules ») et test immédiat.
+6. Recette courte avec un compte de test jetable (connexion avec appareil, refresh, vente), puis suppression du compte.
+7. Après publication de l'app Business sur les deux stores : `MEMBERS_MIN_APP_BUILD` = son versionCode dans `.env`, `docker compose up -d api`.
+8. Remise en vente : PR `on_sale=True` pour Business, déployée comme d'habitude.
+9. Plus tard, quand les anciennes versions ont disparu : `MIN_APP_BUILD`, puis `LEGACY_REFRESH_UNTIL` (fin de l'ancien refresh JWT).
+
+Retour arrière : les downgrades des migrations Business refusent de tourner dès que des données Business existent ; le retour se fait par restauration de la sauvegarde de l'étape 2 (« Procédure de restauration »).
+
 ### Procédure de backup manuel
 
 À faire avant toute opération risquée (migration, restauration, intervention en base) :
