@@ -675,4 +675,3 @@ Maintenant : l'opération est acceptée et enregistrée **à l'heure du serveur*
 - un renvoi du même contenu reste `already_exists` / 200 (l'heure remplacée n'est pas comparée).
 
 Le classement hors ligne ne dépend toujours que de `device_seq` (§9.4), jamais de l'heure du téléphone. Une heure sans fuseau reste refusée en 422.
-
