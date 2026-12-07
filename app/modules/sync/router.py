@@ -8,6 +8,7 @@ from app.core.db import TenantDbSession
 from app.core.dependencies import CurrentActor, CurrentStoreId, CurrentUserId, permission
 from app.core.exceptions import ValidationError
 from app.core.permissions import Permission
+from app.modules.activity.schemas import ActivityBatchSyncRequest, ActivityBatchSyncResponse
 from app.modules.attribution.dependencies import SeqHeader, record_device_contact
 from app.modules.members.dependencies import reconcile_store_plan
 from app.modules.members.service import MemberService
@@ -82,6 +83,31 @@ async def sync_returns_batch(
     ventes) et ne doit pas être renvoyé. Retourne 200, ou 426 `UPGRADE_REQUIRED`.
     """
     return await SyncService(db).sync_returns_batch(store_id, payload, user_id, actor=actor)
+
+
+@router.post(
+    "/activity",
+    response_model=ActivityBatchSyncResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Push des événements de l'appareil (changement d'opérateur, PIN bloqué, passation)",
+    # Tout membre peut produire ces événements ; chaque événement porte son auteur,
+    # contrôlé comme une opération (appareil, appartenance, session vue, §9.4).
+    dependencies=[permission(Permission.STORE_VIEW)],
+)
+async def sync_activity_batch(
+    payload: ActivityBatchSyncRequest,
+    db: TenantDbSession,
+    store_id: CurrentStoreId,
+    actor: CurrentActor,
+) -> ActivityBatchSyncResponse:
+    """Événements mis en file par l'app (phase 9) : `operator_switched`,
+    `pin_locked`, `cash_handover_skipped`. Lot de 50 au plus, idempotent par
+    UUID (`already_exists`). Un refus est `rejected` avec un `error_code`
+    (refus d'auteur comme pour les ventes, `member_not_in_store`,
+    `cash_session_not_found`) et ne doit pas être renvoyé ; `failed` est
+    réessayable. `details` n'accepte que les champs prévus (422 sinon).
+    """
+    return await SyncService(db).sync_activity_batch(store_id, payload, actor=actor)
 
 
 @router.put(

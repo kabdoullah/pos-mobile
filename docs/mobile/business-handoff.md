@@ -20,6 +20,7 @@ Références : ADR-0019 (`docs/adr/0019-membres-appareils-operateurs.md`), ADR-0
 | 7a — Gestion des employés | livré (staging) | Écran « Employés », delta `roster` appliqué sur chaque appareil, `DEVICES_OUTDATED` |
 | 7b — Déclassement de formule, jeton d'appareil seul | livré (staging) | Motif `plan_downgrade`, `OPERATOR_SESSION_REQUIRED`, catalogue poussé avec une session d'opérateur |
 | 8 — Interface Flutter, appareil partagé | — | Tout ce qui précède, plus le choix du profil, l'activation, la passation de caisse et la limite de 7 jours : voir `business-phase8-flutter.md` |
+| 9 — Journal d'activité | livré (staging) | Envoyer la file d'événements (`POST /sync/activity`) ; écran « Activité » (`GET /activity`) |
 
 ---
 
@@ -612,3 +613,52 @@ Erreurs à traiter (détail dans `docs/error-mapping.md`) :
 2. Payer de nouveau (validation admin) : le caissier revient, et doit se reconnecter en ligne.
 3. Avec un employé actif : app au repos sans session (jeton renouvelé) → ouvrir « Employés » renvoie `OPERATOR_SESSION_REQUIRED` → l'app propose le PIN.
 4. Ventes en file envoyées sans session : elles passent ; produit modifié hors ligne : envoyé à la prochaine session d'un gérant ou du propriétaire.
+
+---
+
+## Phase 9 — Journal d'activité
+
+### 1. Événements de l'appareil : `POST /sync/activity`
+
+Les événements mis en file en 8.6 s'envoient ici, **après** les ventes, retours et opérations de caisse du même lot (ils citent parfois une session de caisse). Jeton d'appareil seul accepté (permission `store.view`) : chaque événement porte son `author`, contrôlé comme une opération (appareil, appartenance, session vue sur l'installation, classement §9.4).
+
+```json
+{"events": [
+  {"id": "<uuid client>", "event_type": "operator_switched",
+   "author": {"member_id": "<entrant>", "device_id": "<store_devices.id>", "device_seq": 42, "auth_level": "device"},
+   "occurred_at": "2026-12-07T10:00:00Z",
+   "details": {"from_member_id": "<sortant, absent au premier choix>"}},
+  {"id": "…", "event_type": "pin_locked", "author": {"member_id": "<membre bloqué>", …}, "occurred_at": "…"},
+  {"id": "…", "event_type": "cash_handover_skipped", "author": {"member_id": "<sortant>", …}, "occurred_at": "…",
+   "details": {"to_member_id": "<entrant>", "cash_session_id": "<session restée ouverte>"}}
+]}
+```
+
+- Chaque événement consomme un `device_seq`, alloué dans la même transaction que sa mise en file (comme une opération).
+- `details` n'accepte **que** ces champs (422 sinon) : ne jamais y mettre de PIN, de nom saisi ni de texte libre.
+- Lot de 50 au plus. Résultats par événement, dans l'ordre : `created`, `already_exists` (renvoi : retirer de la file), `rejected` (définitif : retirer de la file, ranger dans « Opérations refusées ») avec `error_code` — mêmes refus d'auteur que les ventes, plus `member_not_in_store` (cible inconnue) et `cash_session_not_found` (session absente du serveur : envoyer d'abord l'ouverture de caisse) — ou `failed` (réessayer plus tard).
+- Pas de contrôle de formule : un appareil déclassé vide sa file normalement.
+
+### 2. Écran « Activité » : `GET /activity`
+
+Permission `activity.view` (propriétaire, gérant) **et** formule Business (`Feature.employee_activity`, sinon 403 `PLAN_REQUIRED`).
+
+| Paramètre | Rôle |
+|---|---|
+| `member_id` | activité d'un membre : ce qu'il a fait **et** ce qui le vise (désactivation, changement d'opérateur…) |
+| `from`, `to` | période, en heure **serveur** (`from` inclus, `to` exclu), ISO 8601 |
+| `kind` (répétable) | `sale`, `return`, `cash_movement`, `cash_open`, `cash_close`, `stock_adjustment`, `event` |
+| `cursor`, `limit` | pagination (50 par défaut, 100 au plus), du plus récent au plus ancien |
+
+Chaque ligne : `kind`, `event_type` (pour `event` : `product_updated`, `member_disabled`, `operator_switched`…), `id`, `member_id` (auteur ; `null` = ancienne opération, système ou support), `target_member_id`, `device_id`, `at` (heure serveur, sert au tri), `client_at` (horloge du téléphone, informative), `attribution_status`, `amount` (chaîne), `details`.
+
+- Les ventes, retours et mouvements ne sont **pas** recopiés dans le journal : une vente apparaît une seule fois (`kind: sale`, `details.receipt_number`). Les mouvements de stock dus aux ventes et retours n'apparaissent pas ; les ajustements manuels oui.
+- Catalogue : `product_created` / `product_updated` / `product_deleted` / `product_restored` (idem `category_*`), écrits par le serveur. `details` : `product_id`, `name`, `changed` (champs modifiés), `selling_price` (`{old, new}` en modification). Le prix d'achat n'apparaît que par son nom dans `changed`.
+- Afficher les noms des membres à partir de la liste locale des membres (désactivés compris) ; `attribution_status = offline_window` : même badge que l'écran « Opérations à vérifier ».
+
+### Recette suggérée (phase 9)
+
+1. Caissier puis gérant sur le même appareil (changement d'opérateur), une vente chacun, une passation ignorée : après synchro, « Activité » du caissier montre ses ventes et `operator_switched` ; la passation est au nom du sortant.
+2. Le gérant change un prix : `product_updated` avec l'ancien et le nouveau prix, à son nom. Une vente ne crée aucun événement catalogue.
+3. Caissier : « Activité » absente (403 `PERMISSION_DENIED`) ; boutique Starter : 403 `PLAN_REQUIRED`.
+4. Renvoyer la file : tout revient `already_exists`.

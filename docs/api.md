@@ -178,6 +178,12 @@ Phase 6b : une opération d'un membre désactivé ou d'un appareil révoqué est
 
 `GET /operations/to-review?cursor=&limit=` (`activity.view` : propriétaire et gérant) : ventes, retours, mouvements, ouvertures et clôtures de caisse en `offline_window`, triés par heure serveur de réception décroissante ; `{items: [{kind, id, member_id, device_id, device_seq, created_at, amount, received_at}], next_cursor, has_more}`.
 
+### Journal d'activité (phase 9)
+
+`GET /activity?member_id=&from=&to=&kind=&cursor=&limit=` (`activity.view` + formule Business, sinon 403 `PLAN_REQUIRED`) : ventes, retours, mouvements et sessions de caisse, ajustements de stock (hors ventes et retours) lus dans leurs tables, et événements de `store_activity_log` (`kind: event`, `event_type`), sans recopie. Tri par heure serveur (`at`) décroissante ; `member_id` filtre l'auteur ou le membre visé ; `{items: [{kind, event_type, id, member_id, target_member_id, device_id, at, client_at, attribution_status, amount, details}], next_cursor, has_more}`. Les modifications du catalogue sont journalisées par trigger (`product_*`, `category_*`, migration `c0c200c8fae6`) ; rien quand seul le stock change.
+
+`POST /sync/activity` (`store.view`, jeton d'appareil seul accepté) : lot de 50 événements de l'appareil au plus (`operator_switched`, `pin_locked`, `cash_handover_skipped`), chacun avec `id` client, `author` obligatoire, `occurred_at` et `details` en liste blanche (422 sinon). Résultats `created`, `already_exists`, `rejected` (`error_code` : refus d'auteur, `member_not_in_store`, `cash_session_not_found`) ou `failed`.
+
 En-têtes de contact sur `/sync/*`, `/cash-sessions*`, `POST /sales` et `POST /auth/device/refresh` : `X-Device-Seq-Head`, `X-Roster-Version` (facultatifs, entiers ≥ 0) ; réponse `X-Min-Next-Seq` (et `min_next_seq` dans le refresh).
 
 ### Profil
@@ -245,6 +251,8 @@ Note : pas de `POST /sales` direct. Les ventes sont créées uniquement via `/sy
 
 ```
 POST   /api/v1/sync/sales                Push événements ventes (batch)
+POST   /api/v1/sync/returns              Push retours (batch)
+POST   /api/v1/sync/activity             Push événements de l'appareil (batch, phase 9)
 PUT    /api/v1/sync/categories           Push état catégorie (à envoyer avant les produits)
 PUT    /api/v1/sync/products             Push état produit
 GET    /api/v1/sync/changes              Pull des changements depuis un timestamp

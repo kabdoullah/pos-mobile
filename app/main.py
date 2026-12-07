@@ -15,6 +15,7 @@ from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging
 from app.core.middleware import StoreContextMiddleware
 from app.core.seed import seed_platform_admin, seed_superadmin
+from app.modules.activity.router import router as activity_router
 from app.modules.admin.router import router as admin_router
 from app.modules.attribution.router import router as operations_router
 from app.modules.auth.deeplink_router import router as deeplink_router
@@ -77,6 +78,7 @@ app.include_router(cash_router, prefix=f"{api_v1_prefix}/cash-sessions", tags=["
 app.include_router(sync_router, prefix=f"{api_v1_prefix}/sync", tags=["sync"])
 app.include_router(inventory_router, prefix=f"{api_v1_prefix}/inventory", tags=["inventory"])
 app.include_router(operations_router, prefix=f"{api_v1_prefix}/operations", tags=["operations"])
+app.include_router(activity_router, prefix=f"{api_v1_prefix}/activity", tags=["activity"])
 app.include_router(
     subscriptions_router, prefix=f"{api_v1_prefix}/subscriptions", tags=["subscriptions"]
 )

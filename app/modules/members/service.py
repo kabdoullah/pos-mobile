@@ -108,6 +108,10 @@ class MemberService:
             return None
         return member.display_name
 
+    async def belongs_to_store(self, member_id: UUID) -> bool:
+        """Membre (actif ou non) de la boutique du contexte (RLS)."""
+        return await self.repo.get_by_id(member_id) is not None
+
     async def account_of(self, member_id: UUID) -> UUID | None:
         """Compte (users.id) d'un membre actif, ou None. Contexte boutique requis."""
         member = await self.repo.get_by_id(member_id)
