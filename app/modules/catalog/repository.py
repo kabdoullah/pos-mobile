@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any, TypedDict
 from uuid import UUID
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.images import ProcessedImage
@@ -115,27 +115,28 @@ class ProductRepository:
         return product
 
     async def adjust_stock(self, product: Product, delta: int, enable_tracking: bool) -> int | None:
-        """Applique un delta sur current_stock.
+        """Applique un delta sur current_stock, en un seul UPDATE atomique (C16).
 
         Si enable_tracking=True, active le suivi si le produit n'était pas encore
-        suivi (NULL -> COALESCE(0) + delta). Si enable_tracking=False (vente), ne
+        suivi (NULL -> 0 + delta). Si enable_tracking=False (vente, retour), ne
         touche jamais un produit non suivi : current_stock reste NULL (choix
         délibéré du commerçant de ne pas suivre ce produit).
         Pas de garde-fou de non-négativité : le stock peut aller sous zéro.
-
-        Lost update possible sous écriture concurrente sur le même produit (pas de
-        FOR UPDATE) : accepté, décision produit actée (le stock ne bloque jamais
-        une vente, un léger désynchronisme n'est pas une violation d'invariant).
+        L'incrément est calculé par PostgreSQL sur la valeur courante : deux
+        ventes concurrentes du même produit décomptent toutes les deux.
         """
-        if product.current_stock is None:
-            if not enable_tracking:
-                return None
-            product.current_stock = delta
-        else:
-            product.current_stock = product.current_stock + delta
-        await self.db.flush()
+        column = Product.current_stock
+        new_value = func.coalesce(column, 0) + delta if enable_tracking else column + delta
+        stmt = (
+            update(Product)
+            .where(Product.id == product.id)
+            .values(current_stock=new_value)
+            .returning(column)
+            .execution_options(synchronize_session=False)
+        )
+        stock: int | None = (await self.db.execute(stmt)).scalar_one()
         await self.db.refresh(product)
-        return product.current_stock
+        return stock
 
     async def set_stock_null(self, product: Product) -> None:
         """Désactive le tracking du stock (current_stock -> NULL)."""

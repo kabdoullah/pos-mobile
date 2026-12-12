@@ -104,3 +104,11 @@ Rejetée (C1) : duplique l'information et complique le calcul de l'historique.
 - Besoin de clôturer à distance une session restée ouverte sur un appareil perdu ou réinstallé (hors périmètre v1).
 - Besoin de contrepasser un mouvement ou d'imprimer un ticket de clôture.
 - Écarts fréquents dus à des opérations tardives : revoir la règle D4.
+
+## Amendement — 4 décembre 2026 (ADR-0019, phase 3)
+
+`cash_sessions.store_device_id` (nullable, FK composite vers `store_devices`) enregistre l'appareil enregistré qui a ouvert la session, lu dans le jeton (`dev`). `device_id` reste l'identifiant d'installation envoyé par l'app et garde son rôle (une session ouverte par appareil). Une ancienne app laisse `store_device_id` à NULL. Un appareil ne peut pas être retiré (`POST /devices/me/unenroll`) tant qu'une session y est ouverte.
+
+## Amendement — 5 décembre 2026 (ADR-0019, phase 6a)
+
+L'ouverture, les mouvements et la clôture portent l'enveloppe d'auteur : `opened_by_member_id` / `open_device_seq`, `closed_by_member_id` / `close_device_seq`, et pour les mouvements `performed_by_member_id`, `device_id`, `device_seq`. `POST /cash-sessions/{id}/movements` exige `cash.movement` de l'expéditeur **et** de l'auteur (403 `PERMISSION_DENIED`). Le serveur ne réordonne pas les opérations de caisse : l'app les envoie dans l'ordre de `device_seq` (ouverture, mouvements, clôture).

@@ -27,6 +27,7 @@ Le serveur est prévu pour accueillir d'autres projets que `pos-mobile` (voir [P
 | --- | --- |
 | Utilisateur | `deploy` (groupes `sudo` et `docker`), commun à tous les projets du serveur |
 | Connexion | SSH par clé uniquement : `ssh deploy@<IP_VPS>` |
+| Clé de déploiement du staging | ligne `github-actions-staging-deploy` de `~/.ssh/authorized_keys` : `restrict`, commande forcée `scripts/deploy-staging.sh` du clone de staging (GitHub Actions, environnement `staging`) |
 | root | connexion SSH interdite ; mot de passe root (email de livraison Contabo) utilisable seulement via la console VNC du panneau |
 | Durcissement SSH | `/etc/ssh/sshd_config.d/00-hardening.conf` : `PermitRootLogin no`, `PasswordAuthentication no` |
 | Pare-feu | `ufw` : entrant refusé sauf OpenSSH (22), 80/tcp, 443 (TCP et UDP pour HTTP/3) ; pas de pare-feu réseau Contabo |
@@ -59,6 +60,7 @@ Dépôt cloné dans `/home/deploy/pos-mobile` (branche `main`, dépôt public, p
 | Groupe | Origine des valeurs |
 | --- | --- |
 | `POSTGRES_PASSWORD`, `POS_APP_PASSWORD`, `JWT_SECRET_KEY`, `ADMIN_JWT_SECRET` | générés sur le serveur (`openssl rand -hex`) à la mise en service ; ils n'existent que dans ce fichier |
+| `PIN_PEPPER` (ADR-0020) | **pas encore en production** : à générer sur le serveur avant le déploiement de la formule Business (runbook, « Poivre des PIN ») ; présent sur le staging depuis le 2026-12-04 |
 | `DATABASE_URL` (`pos_app`), `MIGRATION_DATABASE_URL` (`pos`) | construits à partir des deux mots de passe ci-dessus |
 | `API_DOMAIN`, `APP_FRONTEND_URL` | `macaisse-api.duckdns.org` |
 | Brevo, `ADMIN_*`, `CORS_ORIGINS`, `ANDROID_*`, `SUPPORT_*`, `MIN_APP_BUILD` | repris de l'ancien hébergement Render |
@@ -120,8 +122,21 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 - Caddy de production rechargé à chaud (`docker cp` du `Caddyfile` vers `/tmp`, puis `caddy reload`), sans redémarrage : le `Caddyfile` est monté comme fichier isolé, et le conteneur garde l'ancienne version après un `git pull`. Il relira `~/pos-mobile/Caddyfile` à son prochain redémarrage. Prod et staging en 200, certificat Let's Encrypt du staging obtenu.
 - Déploiement de la PR #28 (Business retiré de la vente) : sauvegarde `manual/pos-2026-12-02T234025Z.dump.gpg`, `git pull` (`d32f40f`), `docker compose build api && docker compose up -d api`. Aucune migration. API `healthy`, formules en vente : `discovery`, `starter`.
 
+- Branche `develop` créée ; le staging la suit et se déploie automatiquement à chaque push (job `deploy-staging`). Clé SSH dédiée ajoutée à `~/.ssh/authorized_keys` (sauvegarde : `authorized_keys.bak-2026-12-02`), empreinte `SHA256:VMfeA9bFfbOCq27HRxFSbOTwHIwIckisDToN22aK3zc`.
+
+### 2026-12-04 — staging : poivre des PIN (Business, phase 4)
+
+- `PIN_PEPPER` ajouté à `/home/deploy/pos-mobile-staging/.env.staging` (généré sur le serveur par `openssl rand -hex 32`, jamais affiché ; droits 600). Sauvegarde préalable : `.env.staging.bak-2026-12-04`. Pris en compte au prochain déploiement du staging. Production inchangée.
+
+### 2026-12-05 — réconciliation horaire des formules (Business, phase 7b)
+
+- Script `scripts/reconcile-plans.sh`, planifié dans la **crontab de `deploy`** (minute 17, toutes les heures), journal `/home/deploy/logs/reconcile-<env>.log` ; runbook, « Réconciliation horaire des formules ». `/etc/cron.d` exige sudo avec mot de passe : non utilisé pour cette tâche.
+- Staging : ligne installée le 2026-12-06 dans la crontab de `deploy` (`17 * * * * /home/deploy/pos-mobile-staging/scripts/reconcile-plans.sh staging >> /home/deploy/logs/reconcile-staging.log 2>&1`), testée avec l'environnement minimal de cron (`reconcile-plans staging OK`) et par la recette de la phase 7b (période Business expirée → employé `plan_downgrade`, puis réactivé). Production : à installer au déploiement de la formule Business.
+
 ### À faire
 
+- [ ] Au déploiement de la formule Business en production : installer la ligne cron de `scripts/reconcile-plans.sh prod` dans la crontab de `deploy` (runbook, « Réconciliation horaire des formules »).
+- [ ] Avant le déploiement de la formule Business en production : générer `PIN_PEPPER` dans `.env` et le sauvegarder hors du serveur et de B2 (runbook, « Poivre des PIN »).
 - [ ] Remplacer l'application key B2 (affichée en clair pendant la configuration de rclone) et supprimer l'ancienne — procédure « Remplacer la clé B2 » du runbook.
 - [ ] Autoriser l'IP du VPS dans Brevo (premier envoi refusé en 401).
 - [x] Renseigner `ANDROID_CERT_SHA256_FINGERPRINTS` (une première valeur sans guillemets a fait planter l'API au redémarrage : 502 jusqu'à correction).

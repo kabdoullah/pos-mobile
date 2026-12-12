@@ -13,11 +13,14 @@ from app.core.db import Base, _asyncpg_url_and_ssl
 
 # Import explicite des modèles pour que Alembic les détecte
 # Ajouter ici chaque nouveau module avec des modèles
+from app.modules.activity import models as activity_models
 from app.modules.admin import models as admin_models
 from app.modules.auth import models as auth_models
 from app.modules.cash_register import models as cash_register_models
 from app.modules.catalog import models as catalog_models
+from app.modules.devices import models as devices_models
 from app.modules.inventory import models as inventory_models
+from app.modules.members import models as members_models
 from app.modules.returns import models as returns_models
 from app.modules.sales import models as sales_models
 from app.modules.stores import models as stores_models

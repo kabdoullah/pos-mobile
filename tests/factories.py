@@ -11,6 +11,7 @@ from app.core.security import create_access_token
 from app.modules.admin.models import PlatformAdmin
 from app.modules.admin.service import AdminService
 from app.modules.auth.models import User
+from app.modules.members.models import StoreMember
 from app.modules.sales.models import Sale
 from app.modules.stores.models import Store
 
@@ -33,12 +34,27 @@ async def create_user(db: AsyncSession, email: str) -> User:
 
 
 async def create_store(db: AsyncSession, owner_id: UUID, name: str = "Ma boutique") -> Store:
-    """Crée une boutique pour un propriétaire."""
+    """Crée une boutique et son membre propriétaire (comme StoreService, ADR-0019)."""
     store = Store(owner_id=owner_id, name=name)
     db.add(store)
     await db.flush()
     await db.refresh(store)
+    await add_owner_member(db, store)
     return store
+
+
+async def add_owner_member(db: AsyncSession, store: Store) -> StoreMember:
+    """Membre propriétaire d'une boutique créée directement en base (hors service)."""
+    member = StoreMember(
+        store_id=store.id,
+        user_id=store.owner_id,
+        display_name="Propriétaire",
+        role="owner",
+        roster_version=store.roster_version,
+    )
+    db.add(member)
+    await db.flush()
+    return member
 
 
 async def create_user_with_store(db: AsyncSession, email: str) -> tuple[User, Store]:
@@ -66,6 +82,8 @@ async def create_numbered_store(
     )
     db.add(store)
     await db.flush()
+    await db.refresh(store)
+    await add_owner_member(db, store)
     return user, store
 
 

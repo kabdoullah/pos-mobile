@@ -37,6 +37,17 @@ class User(Base):
     email_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Dernier changement de mot de passe : toute session antérieure est refusée
+    # (app.core.security.session_revoked, TD-4). NULL = jamais changé.
+    password_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Dernier enregistrement d'appareil (ADR-0019) : tout refresh JWT historique
+    # émis avant est refusé, pour qu'un refresh volé ne réenregistre pas un
+    # appareil révoqué. NULL = aucun appareil enregistré.
+    legacy_refresh_cutoff_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

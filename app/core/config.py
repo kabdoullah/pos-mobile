@@ -1,5 +1,6 @@
 """Configuration centralisée chargée depuis les variables d'environnement."""
 
+from datetime import datetime
 from functools import lru_cache
 from typing import Literal
 
@@ -34,6 +35,21 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 60
     jwt_refresh_token_expire_days: int = 30
+    # Appareils enregistrés (ADR-0019, phase 3 de Business) : jeton d'accès court,
+    # secret de rafraîchissement tourné à chaque usage.
+    device_access_token_expire_minutes: int = 15
+    device_refresh_grace_seconds: int = 120
+    device_inactivity_days: int = 60
+    step_up_token_expire_minutes: int = 5
+    # Fin de l'ancien refresh JWT (DM-14) : 60 jours après la publication de
+    # l'app qui enregistre les appareils. Vide = pas de fin (transition en cours).
+    legacy_refresh_until: datetime | None = None
+    # PIN des membres (ADR-0020) : poivre du HMAC appliqué avant Argon2id, hors
+    # de la base et de ses sauvegardes. Obligatoire en staging et production ;
+    # le changer invalide tous les PIN.
+    pin_pepper: SecretStr = SecretStr("")
+    operator_session_max_hours: int = 12
+    activation_code_ttl_hours: int = 24
 
     # Email (API HTTP Brevo — port 443, marche derrière hébergeurs bloquant SMTP)
     email_enabled: bool = True
@@ -85,6 +101,10 @@ class Settings(BaseSettings):
     # Build minimal de l'app mobile (versionCode Android) : en dessous, l'app
     # bloque sur un dialogue de mise à jour obligatoire. 0 = jamais de blocage.
     min_app_build: int = Field(0, ge=0)
+    # Build minimal qui gère les membres (phase 8) : tant qu'un appareil actif
+    # de la boutique est plus ancien, créer ou réactiver un employé est refusé
+    # (409 DEVICES_OUTDATED, §9.7). 0 = pas de contrôle (app pas encore publiée).
+    members_min_app_build: int = Field(0, ge=0)
 
     @model_validator(mode="after")
     def _check_admin_secret(self) -> "Settings":
@@ -95,6 +115,21 @@ class Settings(BaseSettings):
                 raise ValueError("ADMIN_JWT_SECRET doit faire au moins 32 caractères")
             if secret == self.jwt_secret_key.get_secret_value():
                 raise ValueError("ADMIN_JWT_SECRET doit différer de JWT_SECRET_KEY")
+        return self
+
+    @model_validator(mode="after")
+    def _check_pin_pepper(self) -> "Settings":
+        """Impose un poivre de PIN robuste et distinct en staging/production (TD-2)."""
+        if self.environment not in ("staging", "production"):
+            return self
+        pepper = self.pin_pepper.get_secret_value()
+        if len(pepper) < _MIN_ADMIN_SECRET_LENGTH:
+            raise ValueError("PIN_PEPPER doit faire au moins 32 caractères")
+        if pepper in (
+            self.jwt_secret_key.get_secret_value(),
+            self.admin_jwt_secret_key.get_secret_value(),
+        ):
+            raise ValueError("PIN_PEPPER doit différer des secrets JWT")
         return self
 
     @property

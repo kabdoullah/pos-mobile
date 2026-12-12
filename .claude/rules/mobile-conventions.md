@@ -94,9 +94,9 @@ Voir `docs/adr/0003-sync-hybride.md`. Règles :
 ## Auth et stockage sécurisé
 
 - JWT (access + refresh) stockés dans `flutter_secure_storage`
-- PIN local hashé PBKDF2-HMAC-SHA256 (sel aléatoire via `Random.secure`) avant stockage dans `flutter_secure_storage`
-- Le PIN n'est JAMAIS envoyé au backend
-- 5 tentatives max de PIN, puis blocage 5 min (voir `core/config.dart`)
+- PIN à 6 chiffres **par membre** (ADR-0020). Vérificateur local PBKDF2-HMAC-SHA256 (sel aléatoire via `Random.secure`) dans `flutter_secure_storage`, sous `pin:<member_id>` avec sa `credential_version`, créé seulement après une vérification en ligne réussie
+- Le PIN n'est envoyé qu'à `POST /auth/operator`, `POST /auth/activate`, `POST /members/me/pin/initialize` et `PUT /members/me/pin`, par TLS ; jamais stocké en clair, jamais journalisé, jamais gardé en mémoire après usage
+- Barème local identique au serveur (30 s, 1 min, 5 min, 15 min, 1 h, blocage au 10e échec), décompté avec une horloge monotone
 
 ## Impression Bluetooth
 
