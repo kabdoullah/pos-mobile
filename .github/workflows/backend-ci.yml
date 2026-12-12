@@ -2,13 +2,14 @@ name: Backend CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
 
 # Annule les workflows en cours pour la même branche/PR si un nouveau push arrive
+# … sauf sur develop : un push ne doit pas interrompre un déploiement du staging.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
 
 jobs:
   lint-and-format:
@@ -144,3 +145,37 @@ jobs:
           tags: pos-mobile-ci-backend:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Push sur develop, CI verte : déploiement du staging (docs/runbook.md, « Staging »).
+  # La clé SSH vit dans l'environnement GitHub « staging », réservé à develop ;
+  # côté serveur, sa commande forcée est scripts/deploy-staging.sh, rien d'autre.
+  deploy-staging:
+    name: Deploy staging (develop)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    needs: [docker-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    environment:
+      name: staging
+      url: https://macaisse-staging.duckdns.org
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    steps:
+      - name: Deploy over SSH (forced command)
+        env:
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.STAGING_SSH_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/staging_deploy
+          chmod 600 ~/.ssh/staging_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/staging_deploy -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            deploy@macaisse-staging.duckdns.org
+
+      - name: Health check
+        run: >-
+          curl -fsS --retry 10 --retry-delay 5 --retry-all-errors
+          https://macaisse-staging.duckdns.org/health

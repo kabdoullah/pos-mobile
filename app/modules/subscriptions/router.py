@@ -12,9 +12,10 @@ from fastapi import APIRouter, File, Form, Header, Response, UploadFile, status
 from pydantic import ValidationError as PydanticValidationError
 
 from app.core.db import TenantDbSession
-from app.core.dependencies import CurrentStoreId, CurrentUserId
+from app.core.dependencies import CurrentStoreId, CurrentUserId, permission
 from app.core.exceptions import ValidationError
 from app.core.images import MAX_UPLOAD_BYTES, image_response
+from app.core.permissions import Permission
 from app.modules.subscriptions.plans import Plan
 from app.modules.subscriptions.schemas import (
     MySubscriptionResponse,
@@ -33,6 +34,7 @@ router = APIRouter()
     response_model=PlansResponse,
     status_code=status.HTTP_200_OK,
     summary="Formules et instructions de paiement Wave",
+    dependencies=[permission(Permission.STORE_VIEW)],
 )
 async def get_plans(db: TenantDbSession, _store_id: CurrentStoreId) -> PlansResponse:
     """Prix, fonctionnalités et numéro Wave de réception (réglé dans le backoffice)."""
@@ -44,6 +46,7 @@ async def get_plans(db: TenantDbSession, _store_id: CurrentStoreId) -> PlansResp
     response_model=MySubscriptionResponse,
     status_code=status.HTTP_200_OK,
     summary="Abonnement de la boutique",
+    dependencies=[permission(Permission.STORE_VIEW)],
 )
 async def get_my_subscription(
     db: TenantDbSession, store_id: CurrentStoreId
@@ -57,6 +60,7 @@ async def get_my_subscription(
     response_model=SubscriptionHistoryResponse,
     status_code=status.HTTP_200_OK,
     summary="Historique des abonnements et des demandes",
+    dependencies=[permission(Permission.SUBSCRIPTION_MANAGE)],
 )
 async def get_my_history(
     db: TenantDbSession, store_id: CurrentStoreId
@@ -76,6 +80,7 @@ async def get_my_history(
         },
     },
     summary="Soumettre une demande de validation de paiement Wave",
+    dependencies=[permission(Permission.SUBSCRIPTION_MANAGE)],
 )
 async def create_payment_request(
     db: TenantDbSession,
@@ -115,6 +120,7 @@ async def create_payment_request(
     status_code=status.HTTP_200_OK,
     response_class=Response,
     summary="Justificatif d'une demande",
+    dependencies=[permission(Permission.SUBSCRIPTION_MANAGE)],
 )
 async def get_payment_proof(
     request_id: UUID,

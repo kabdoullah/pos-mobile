@@ -53,6 +53,157 @@ class ForbiddenError(AppError):
     code = "FORBIDDEN"
 
 
+class OperatorSessionRequiredError(ForbiddenError):
+    """Jeton d'appareil seul dans une boutique avec employés : ouvrir une session (PIN).
+
+    Phase 7b : seuls la file et la réception des changements restent permises.
+    """
+
+    code = "OPERATOR_SESSION_REQUIRED"
+
+    def __init__(self, permission: str) -> None:
+        super().__init__("Sign in with your PIN to do this.", details={"permission": permission})
+
+
+class DeviceRevokedError(UnauthorizedError):
+    """Appareil révoqué ou expiré : l'app affiche « Appareil révoqué » et garde sa file."""
+
+    code = "DEVICE_REVOKED"
+
+    def __init__(self) -> None:
+        super().__init__("Device is revoked.")
+
+
+class LegacyRefreshExpiredError(UnauthorizedError):
+    """Ancien refresh JWT présenté après la fin de la transition (DM-14)."""
+
+    code = "LEGACY_REFRESH_EXPIRED"
+
+    def __init__(self) -> None:
+        super().__init__("Legacy refresh token is no longer accepted. Log in again.")
+
+
+class DeviceEnrollmentForbiddenError(ForbiddenError):
+    """Seul le propriétaire d'une boutique enregistre un appareil (ADR-0019).
+
+    Levée au login après vérification du mot de passe : le login ne la compte
+    pas comme un échec.
+    """
+
+    code = "DEVICE_ENROLLMENT_FORBIDDEN"
+
+    def __init__(self) -> None:
+        super().__init__("Only the store owner can enroll a device.")
+
+
+class StepUpRequiredError(ForbiddenError):
+    """Action sensible sans authentification renforcée valide (X-Step-Up-Token)."""
+
+    code = "STEP_UP_REQUIRED"
+
+    def __init__(self) -> None:
+        super().__init__("Step-up authentication required.")
+
+
+class PermissionDeniedError(ForbiddenError):
+    """Le rôle du membre n'accorde pas cette action (ADR-0021).
+
+    L'app recharge alors le profil du membre (`GET /members/me`) : ses
+    permissions ont pu changer depuis le dernier chargement.
+    """
+
+    code = "PERMISSION_DENIED"
+
+    def __init__(self, permission: str) -> None:
+        super().__init__(
+            "You do not have permission to do this.", details={"permission": permission}
+        )
+
+
+class AttributionRejectedError(ForbiddenError):
+    """Auteur d'une opération refusé par le serveur (phase 6, §9.5).
+
+    Dans un lot de synchro, l'opération est renvoyée `rejected` avec ce code ;
+    l'app la place dans « Opérations refusées », sans la renvoyer. `anomaly` :
+    détails à journaliser quand l'appareil savait déjà (§9.4, s > h1).
+    """
+
+    anomaly: dict[str, str] | None = None
+
+
+class DeviceMismatchError(AttributionRejectedError):
+    """`author.device_id` n'est ni l'appareil du jeton ni un ancien enregistrement de la même
+    installation."""
+
+    code = "DEVICE_MISMATCH"
+
+    def __init__(self) -> None:
+        super().__init__("The operation was not created on this device.", field="author.device_id")
+
+
+class MemberNotInStoreError(AttributionRejectedError):
+    """`author.member_id` n'est pas un membre de la boutique."""
+
+    code = "MEMBER_NOT_IN_STORE"
+
+    def __init__(self) -> None:
+        super().__init__("The author is not a member of this store.", field="author.member_id")
+
+
+class MemberDisabledError(AttributionRejectedError):
+    """L'auteur était désactivé et l'appareil le savait (§9.4, s > h1)."""
+
+    code = "MEMBER_DISABLED"
+
+    def __init__(self) -> None:
+        super().__init__("The author is disabled.", field="author.member_id")
+
+
+class AuthorDeviceRevokedError(AttributionRejectedError):
+    """L'appareil de l'opération était révoqué et le savait (§9.4, s > h1).
+
+    Code distinct de DEVICE_REVOKED (401) : la requête, elle, est valable.
+    """
+
+    code = "AUTHOR_DEVICE_REVOKED"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The operation was created after the device knew it was revoked.",
+            field="author.device_id",
+        )
+
+
+class AuthorNotSeenOnDeviceError(AttributionRejectedError):
+    """L'auteur n'a jamais ouvert de session en ligne sur cette installation (phase 6b)."""
+
+    code = "AUTHOR_NOT_SEEN_ON_DEVICE"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The author never signed in online on this device.", field="author.member_id"
+        )
+
+
+class UpgradeRequiredError(AppError):
+    """Opération sans auteur dans une boutique à plusieurs membres : mettre l'app à jour."""
+
+    status_code = status.HTTP_426_UPGRADE_REQUIRED
+    code = "UPGRADE_REQUIRED"
+
+    def __init__(self) -> None:
+        super().__init__("Update the app to record operations in a store with employees.")
+
+
+class OperatorSessionExpiredError(UnauthorizedError):
+    """Session d'opérateur au-delà de sa durée maximale (12 h, TD-8) : ressaisir le PIN."""
+
+    code = "OPERATOR_SESSION_EXPIRED"
+
+    def __init__(self) -> None:
+        super().__init__("Operator session expired. Enter the PIN again.")
+
+
 class StoreSuspendedError(ForbiddenError):
     """La boutique est suspendue par la plateforme."""
 
@@ -110,6 +261,17 @@ class TooManyRequestsError(AppError):
     def __init__(self, retry_after: int) -> None:
         self.retry_after = retry_after
         super().__init__("Too many requests. Try again later.")
+
+
+class PinLockedError(TooManyRequestsError):
+    """PIN temporairement bloqué après plusieurs échecs (barème, ADR-0020)."""
+
+    code = "PIN_LOCKED"
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(retry_after)
+        self.message = "PIN temporarily locked. Try again later."
+        self.details = {"retry_after_seconds": str(retry_after)}
 
 
 # Préfixes de `loc` ajoutés par FastAPI pour situer le champ dans la requête.

@@ -99,6 +99,11 @@ class SaleRepository:
                 discount_value=sale.discount_value,
                 discount_amount=sale.discount_amount,
                 cash_session_id=sale.cash_session_id,
+                performed_by_member_id=sale.performed_by_member_id,
+                device_id=sale.device_id,
+                device_seq=sale.device_seq,
+                auth_level=sale.auth_level,
+                attribution_status=sale.attribution_status,
             )
             .on_conflict_do_nothing(index_elements=["id"])
             .returning(Sale.id)
@@ -154,12 +159,15 @@ class SaleRepository:
         limit: int = 50,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
+        member_id: UUID | None = None,
     ) -> tuple[list[Sale], bool]:
-        """Liste les ventes avec pagination cursor-based.
+        """Liste les ventes avec pagination cursor-based (d'un membre si `member_id`).
 
         Tri par (created_at DESC, id DESC). Retourne (items, has_more).
         """
         stmt = select(Sale).options(selectinload(Sale.items)).where(Sale.store_id == store_id)
+        if member_id is not None:
+            stmt = stmt.where(Sale.performed_by_member_id == member_id)
 
         if date_from is not None:
             stmt = stmt.where(Sale.created_at >= date_from)
@@ -198,20 +206,27 @@ class SaleRepository:
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_daily_summary(self, store_id: UUID, target_date: date) -> DailySummaryResult:
-        """Agrégations SQL pour le résumé du jour.
+    async def get_daily_summary(
+        self, store_id: UUID, target_date: date, member_id: UUID | None = None
+    ) -> DailySummaryResult:
+        """Agrégations SQL pour le résumé du jour (d'un membre si `member_id`).
 
         Africa/Abidjan est UTC+0 donc target_date 00:00 == UTC 00:00.
         """
         date_start = datetime(target_date.year, target_date.month, target_date.day, tzinfo=UTC)
         date_end = date_start + timedelta(days=1)
+        scope = [
+            Sale.store_id == store_id,
+            Sale.created_at >= date_start,
+            Sale.created_at < date_end,
+        ]
+        if member_id is not None:
+            scope.append(Sale.performed_by_member_id == member_id)
 
         totals_stmt = select(
             func.coalesce(func.sum(Sale.total_amount), Decimal("0")).label("total_amount"),
             func.count(Sale.id).label("sales_count"),
-        ).where(
-            Sale.store_id == store_id, Sale.created_at >= date_start, Sale.created_at < date_end
-        )
+        ).where(*scope)
         totals = (await self.db.execute(totals_stmt)).one()
 
         by_pm_stmt = (
@@ -220,9 +235,7 @@ class SaleRepository:
                 func.sum(Sale.total_amount).label("amount"),
                 func.count(Sale.id).label("cnt"),
             )
-            .where(
-                Sale.store_id == store_id, Sale.created_at >= date_start, Sale.created_at < date_end
-            )
+            .where(*scope)
             .group_by(Sale.payment_method)
         )
         by_pm_rows = (await self.db.execute(by_pm_stmt)).all()
@@ -234,9 +247,7 @@ class SaleRepository:
                 func.sum(SaleItem.line_total).label("revenue"),
             )
             .join(Sale, SaleItem.sale_id == Sale.id)
-            .where(
-                Sale.store_id == store_id, Sale.created_at >= date_start, Sale.created_at < date_end
-            )
+            .where(*scope)
             .group_by(SaleItem.product_name_at_sale)
             .order_by(func.sum(SaleItem.quantity).desc())
             .limit(5)

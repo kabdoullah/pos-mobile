@@ -94,3 +94,8 @@ Rejeté pour le MVP : l'endpoint `POST /inventory/movements` est online-only. Le
 - Un commerçant confirme avoir besoin d'ajuster son stock hors-ligne (intégrer `stock_movements` à la `sync_queue`, cf. ADR-0003).
 - Apparition de plusieurs caissiers/employés opérant simultanément sur le même produit (hors-scope MVP acté) : le lost update deviendrait plus probable, réévaluer `FOR UPDATE`.
 - Besoin d'un job de réconciliation périodique si un désynchronisme entre `current_stock` et la somme des mouvements est un jour suspecté.
+
+## Amendement — 5 décembre 2026 (ADR-0019, phase 6a)
+
+- Le delta de stock est appliqué par un seul `UPDATE products SET current_stock = current_stock + :delta` (C16) : deux ventes concurrentes du même produit décomptent toutes les deux. Le lost update décrit plus haut n'existe plus ; la règle « le stock ne bloque jamais une vente » est inchangée.
+- `stock_movements.performed_by_member_id` et `device_id` : auteur de la vente ou du retour ; pour un ajustement ou une mise à jour du catalogue, un trigger pose le membre de la requête.

@@ -8,10 +8,11 @@ from fastapi import APIRouter, Header, Query, Response, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import TenantDbSession
-from app.core.dependencies import CurrentStoreId, CurrentUserId
+from app.core.dependencies import CurrentStoreId, CurrentUserId, permission
 from app.core.exceptions import AppError
 from app.core.images import MAX_UPLOAD_BYTES, image_response
 from app.core.pagination import CursorPage
+from app.core.permissions import Permission
 from app.modules.catalog.bulk_import import (
     build_csv_template,
     build_xlsx_template,
@@ -76,6 +77,7 @@ def _build_bulk_response(results: list[ProductBulkItemResult]) -> ProductBulkCre
     "",
     response_model=CursorPage[ProductResponse],
     summary="Lister les produits",
+    dependencies=[permission(Permission.CATALOG_VIEW)],
 )
 async def list_products(
     db: TenantDbSession,
@@ -102,6 +104,7 @@ async def list_products(
     response_model=ProductResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Créer un produit",
+    dependencies=[permission(Permission.CATALOG_EDIT)],
 )
 async def create_product(
     payload: ProductCreate,
@@ -123,6 +126,7 @@ async def create_product(
     response_model=ProductBulkCreateResponse,
     status_code=status.HTTP_200_OK,
     summary="Import en masse de produits (migration depuis un système existant)",
+    dependencies=[permission(Permission.CATALOG_EDIT)],
 )
 async def create_products_bulk(
     payload: ProductBulkCreateRequest,
@@ -149,6 +153,7 @@ async def create_products_bulk(
     response_model=ProductBulkCreateResponse,
     status_code=status.HTTP_200_OK,
     summary="Import en masse de produits depuis un fichier CSV/Excel",
+    dependencies=[permission(Permission.CATALOG_EDIT)],
 )
 async def create_products_bulk_from_file(
     file: UploadFile,
@@ -180,6 +185,7 @@ async def create_products_bulk_from_file(
 @router.get(
     "/bulk/template",
     summary="Télécharger un modèle de fichier pour l'import en masse",
+    dependencies=[permission(Permission.CATALOG_EDIT)],
 )
 async def download_bulk_import_template(
     _store_id: CurrentStoreId,
@@ -209,6 +215,7 @@ async def download_bulk_import_template(
     "/by-barcode/{barcode}",
     response_model=ProductResponse,
     summary="Chercher par code-barres",
+    dependencies=[permission(Permission.CATALOG_VIEW)],
 )
 async def get_product_by_barcode(
     barcode: str,
@@ -224,6 +231,7 @@ async def get_product_by_barcode(
     "/{product_id}",
     response_model=ProductResponse,
     summary="Récupérer un produit",
+    dependencies=[permission(Permission.CATALOG_VIEW)],
 )
 async def get_product(
     product_id: UUID,
@@ -239,6 +247,7 @@ async def get_product(
     "/{product_id}",
     response_model=ProductResponse,
     summary="Mettre à jour un produit",
+    dependencies=[permission(Permission.CATALOG_EDIT)],
 )
 async def update_product(
     product_id: UUID,
@@ -261,6 +270,7 @@ async def update_product(
     "/{product_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Supprimer un produit",
+    dependencies=[permission(Permission.CATALOG_EDIT)],
 )
 async def delete_product(
     product_id: UUID,
@@ -280,6 +290,7 @@ async def delete_product(
     "/{product_id}/image",
     response_model=ProductResponse,
     summary="Définir l'image d'un produit",
+    dependencies=[permission(Permission.CATALOG_EDIT)],
 )
 async def upload_product_image(
     product_id: UUID, file: UploadFile, db: TenantDbSession, store_id: CurrentStoreId
@@ -303,6 +314,7 @@ async def upload_product_image(
         status.HTTP_404_NOT_FOUND: {"description": "Produit ou image absent"},
     },
     summary="Image d'un produit",
+    dependencies=[permission(Permission.CATALOG_VIEW)],
 )
 async def get_product_image(
     product_id: UUID,
@@ -319,6 +331,7 @@ async def get_product_image(
     "/{product_id}/image",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Retirer l'image d'un produit",
+    dependencies=[permission(Permission.CATALOG_EDIT)],
 )
 async def delete_product_image(
     product_id: UUID, db: TenantDbSession, store_id: CurrentStoreId
@@ -336,6 +349,7 @@ async def delete_product_image(
     "",
     response_model=list[CategoryResponse],
     summary="Lister les catégories",
+    dependencies=[permission(Permission.CATALOG_VIEW)],
 )
 async def list_categories(db: TenantDbSession, store_id: CurrentStoreId) -> list[CategoryResponse]:
     """Catégories actives de la boutique, triées par nom."""
@@ -348,6 +362,7 @@ async def list_categories(db: TenantDbSession, store_id: CurrentStoreId) -> list
     response_model=CategoryResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Créer une catégorie",
+    dependencies=[permission(Permission.CATALOG_EDIT)],
 )
 async def create_category(
     payload: CategoryCreate, db: TenantDbSession, store_id: CurrentStoreId
@@ -361,6 +376,7 @@ async def create_category(
     "/{category_id}",
     response_model=CategoryResponse,
     summary="Renommer une catégorie",
+    dependencies=[permission(Permission.CATALOG_EDIT)],
 )
 async def rename_category(
     category_id: UUID, payload: CategoryUpdate, db: TenantDbSession, store_id: CurrentStoreId
@@ -374,6 +390,7 @@ async def rename_category(
     "/{category_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Supprimer une catégorie",
+    dependencies=[permission(Permission.CATALOG_EDIT)],
 )
 async def delete_category(category_id: UUID, db: TenantDbSession, store_id: CurrentStoreId) -> None:
     """Supprime la catégorie (soft) et retire le lien de ses produits."""

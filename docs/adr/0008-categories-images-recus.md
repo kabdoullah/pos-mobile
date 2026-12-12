@@ -143,3 +143,7 @@ Ordre de livraison : backend (1→3) déployé avant l'app ; l'app reste compati
 - Plusieurs images par produit, ou vidéos.
 - Demande forte d'ajout de photos hors ligne → file d'upload binaire dédiée.
 - Passage multi-vendeurs → revoir LWW sur les catégories (même critère qu'ADR-0003).
+
+## Amendement — 5 décembre 2026 (ADR-0019, phase 6a)
+
+Le vendeur imprimé sur le reçu PDF est l'**employé** auteur de la vente (`sales.performed_by_member_id` → `store_members.display_name`). Pour une vente du propriétaire ou une vente antérieure, le nom reste celui du compte (`users.display_name`, absent si non renseigné), comme avant.

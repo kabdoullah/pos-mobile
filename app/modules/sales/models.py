@@ -10,6 +10,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -122,6 +123,17 @@ class Sale(Base):
     )
     # Session de caisse de l'appareil (ADR-0015), posée à l'INSERT ; NULL hors session.
     cash_session_id: Mapped[UUID | None] = mapped_column(SQLUUID(as_uuid=True), nullable=True)
+    # Auteur de l'opération (ADR-0019, phase 6) : membre et appareil, capturés à
+    # la création sur l'appareil. FK composites (store_id, …) en migration.
+    performed_by_member_id: Mapped[UUID | None] = mapped_column(
+        SQLUUID(as_uuid=True), nullable=True
+    )
+    device_id: Mapped[UUID | None] = mapped_column(SQLUUID(as_uuid=True), nullable=True)
+    device_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # server / device (PIN vérifié en ligne ou hors ligne) / legacy (ancienne app).
+    auth_level: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # verified / offline_window / legacy.
+    attribution_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     items: Mapped[list["SaleItem"]] = relationship(
         back_populates="sale", cascade="all, delete-orphan", lazy="raise"

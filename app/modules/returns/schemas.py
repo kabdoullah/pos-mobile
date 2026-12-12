@@ -1,15 +1,15 @@
 """Schémas Pydantic du module returns (ADR-0010)."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.attribution import OperationAuthor
+from app.core.validators import bound_client_time
 from app.modules.sales.schemas import Amount
-
-_CLOCK_DRIFT_SECONDS = 300
 
 
 class ReturnReason(StrEnum):
@@ -57,6 +57,8 @@ class SaleReturnCreate(BaseModel):
     items: list[SaleReturnItemCreate] = Field(..., min_length=1, max_length=100)
     # Session de caisse de l'appareil qui rembourse (ADR-0015).
     cash_session_id: UUID | None = None
+    # Auteur (phase 6) : absent des anciennes versions de l'app.
+    author: OperationAuthor | None = None
 
     @field_validator("note", mode="before")
     @classmethod
@@ -80,10 +82,7 @@ class SaleReturnCreate(BaseModel):
         if total != self.refund_amount:
             raise ValueError(f"refund_amount {self.refund_amount} != sum of items {total}")
 
-        if self.created_at.tzinfo is None:
-            raise ValueError("created_at must be timezone-aware")
-        if self.created_at > datetime.now(UTC) + timedelta(seconds=_CLOCK_DRIFT_SECONDS):
-            raise ValueError("created_at cannot be more than 5 minutes in the future")
+        self.created_at, _ = bound_client_time(self.created_at, "created_at")
         return self
 
 
@@ -116,4 +115,7 @@ class SaleReturnResponse(BaseModel):
     synced_at: datetime
     # Absent pour les opérations des anciennes versions de l'app.
     cash_session_id: UUID | None = None
+    # Auteur (phase 6) ; NULL pour les opérations antérieures.
+    performed_by_member_id: UUID | None = None
+    attribution_status: str | None = None
     items: list[SaleReturnItemResponse]

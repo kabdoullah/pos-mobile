@@ -122,6 +122,17 @@ async def test_user_a_cannot_read_products_of_user_b(client_a, client_b):
     assert response.status_code == 404  # pas 200 ni 403
 ```
 
+### Lecture hors contexte boutique : fonction `SECURITY DEFINER` dédiée
+
+Certaines lectures précèdent le contexte boutique (connexion, création de boutique : trouver la boutique d'un utilisateur par `owner_id`). Sous `pos_app`, la RLS les rend invisibles. Plutôt que d'élargir une politique, on passe par une fonction étroite (`store_id_for_owner(uuid)`, commit `e0d5822`) :
+
+- `SECURITY DEFINER`, propriété du rôle des migrations, `SET search_path = public, pg_temp` ;
+- elle ne renvoie qu'un identifiant, jamais une ligne entière ;
+- `REVOKE EXECUTE … FROM PUBLIC` puis `GRANT EXECUTE … TO pos_app`, dans la migration qui la crée ou la suivante (PostgreSQL accorde `EXECUTE` à `PUBLIC` par défaut) ;
+- un test vérifie les droits (`tests/test_store_owner_lookup_rls.py`) et `scripts/check-db-roles.sh` les contrôle sur le serveur.
+
+Toute nouvelle fonction de ce type suit les quatre points. Depuis ADR-0019, la boutique d'un compte se résout par `active_membership_for_user(uuid)` (appartenance active), construite sur ce modèle ; `store_id_for_owner` ne sert plus qu'à la suppression de compte.
+
 ## Critères qui justifieraient de revisiter cette décision
 
 - Performance dégradée sur des requêtes complexes (à mesurer avec EXPLAIN ANALYZE)

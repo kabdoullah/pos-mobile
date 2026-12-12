@@ -125,6 +125,14 @@ async def assert_store_active(db: AsyncSession, store_id: UUID) -> None:
         raise StoreSuspendedError
 
 
+async def set_store_context(db: AsyncSession, store_id: UUID) -> None:
+    """Pose app.current_store_id pour la transaction en cours (RLS).
+
+    SET LOCAL n'accepte pas de paramètre bindé ; un UUID typé est sûr à inliner.
+    """
+    await db.execute(text(f"SET LOCAL app.current_store_id = '{UUID(str(store_id))}'"))
+
+
 async def get_tenant_db(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -137,8 +145,7 @@ async def get_tenant_db(
     """
     store_id: UUID | None = getattr(request.state, "store_id", None)
     if store_id is not None:
-        # SET LOCAL ne supporte pas les paramètres bindés en PostgreSQL — UUID est safe à inliner.
-        await db.execute(text(f"SET LOCAL app.current_store_id = '{store_id}'"))
+        await set_store_context(db, store_id)
         await assert_store_active(db, store_id)
     return db
 

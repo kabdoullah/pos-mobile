@@ -47,7 +47,7 @@ Le token est obtenu via `POST /api/v1/auth/login`. Sa durée de vie est de 1 heu
 | 204 | No Content | DELETE réussi |
 | 400 | Bad Request | Payload invalide (validation Pydantic) |
 | 401 | Unauthorized | JWT manquant, invalide ou expiré |
-| 403 | Forbidden | JWT valide mais pas les droits |
+| 403 | Forbidden | JWT valide mais pas les droits (`PERMISSION_DENIED` : rôle du membre, ADR-0021) |
 | 404 | Not Found | Ressource inexistante ou hors tenant |
 | 409 | Conflict | Conflit de sync (état serveur plus récent) |
 | 422 | Unprocessable Entity | Payload syntaxiquement valide mais sémantiquement faux |
@@ -119,12 +119,72 @@ Liste non exhaustive des endpoints principaux. Voir Swagger pour les schémas co
 ```
 POST   /api/v1/auth/register             Créer un compte
 POST   /api/v1/auth/login                Obtenir un JWT
-POST   /api/v1/auth/refresh              Renouveler un JWT
+POST   /api/v1/auth/refresh              Renouveler un JWT (refresh historique, jusqu'à LEGACY_REFRESH_UNTIL)
+POST   /api/v1/auth/device/refresh       Renouveler le jeton d'un appareil enregistré (secret rotatif)
+POST   /api/v1/auth/step-up              Mot de passe → jeton X-Step-Up-Token (5 min)
+POST   /api/v1/auth/operator             PIN d'un membre → jeton d'opérateur (appareil enregistré)
+POST   /api/v1/auth/activate             Code d'activation + PIN choisi → jeton d'opérateur
 POST   /api/v1/auth/forgot-password      Demander un email de reset
 POST   /api/v1/auth/reset-password       Confirmer le reset avec token
 POST   /api/v1/auth/verify-email         Confirmer l'email avec token
 GET    /api/v1/auth/me                   Profil de l'utilisateur connecté
 ```
+
+### Appareils enregistrés (ADR-0019)
+
+```
+POST   /api/v1/devices/enroll            Enregistrer l'appareil avec l'ancien refresh JWT (transition)
+GET    /api/v1/devices                   Appareils de la boutique (propriétaire)
+POST   /api/v1/devices/{id}/revoke       Révoquer un appareil (propriétaire + X-Step-Up-Token)
+POST   /api/v1/devices/me/unenroll       Retirer l'appareil appelant (409 si caisse ouverte)
+```
+
+### PIN des membres (ADR-0020)
+
+```
+GET    /api/v1/members/me                     Mon profil de membre (pin_set, credential_version, permissions)
+POST   /api/v1/members/me/pin/initialize      Premier PIN du propriétaire (X-Step-Up-Token, une fois)
+PUT    /api/v1/members/me/pin                 Changer mon PIN (PIN actuel, ou X-Step-Up-Token pour le propriétaire)
+POST   /api/v1/members/{id}/pin/reset         Code d'activation pour un employé (propriétaire + X-Step-Up-Token)
+```
+
+### Gestion des employés (phase 7, ADR-0019)
+
+```
+GET    /api/v1/members                        Membres de la boutique (members.manage)
+POST   /api/v1/members                        Ajouter un gérant ou un caissier (+ X-Step-Up-Token) → code d'activation
+PATCH  /api/v1/members/{id}                   Nom, rôle, is_active (+ X-Step-Up-Token)
+```
+
+Création : formule Business (`403 PLAN_REQUIRED`), PIN du propriétaire défini (`409 OWNER_PIN_MIGRATION_REQUIRED`), aucun appareil actif sous `MEMBERS_MIN_APP_BUILD` (`409 DEVICES_OUTDATED`), pas d'homonyme actif (`409 MEMBER_NAME_TAKEN`). Le code d'activation (8 chiffres, 24 h) n'est renvoyé qu'une fois ; un nouveau code s'obtient par `POST /members/{id}/pin/reset`. Modification : le propriétaire n'est pas modifiable (`403 OWNER_NOT_EDITABLE`) ; désactiver est possible sans la formule, renommer, changer le rôle et réactiver l'exigent. Chaque changement incrémente `stores.roster_version` et est journalisé (`member_created`, `member_renamed`, `member_role_changed`, `member_disabled`, `member_reactivated`).
+
+Delta des membres (`roster: {roster_version, members: [...]}`, membres changés depuis l'en-tête `X-Roster-Version`, tous sans en-tête) : dans la réponse de `POST /auth/device/refresh` et sur la première page de `GET /sync/changes`. `POST /auth/device/refresh` accepte `app_build` (versionCode installé).
+
+Déclassement (phase 7b) : à la fin des droits Business, les employés passent en `plan_downgrade` (et reviennent au retour en Business) ; réconciliation à la connexion, au refresh, aux sessions PIN, sur `/sync/*`, en gestion des membres, à la validation d'un paiement, et toutes les heures (`python -m app.jobs.reconcile_plans`).
+
+Jeton d'appareil seul (phase 7b) : dans une boutique avec employés actifs, sans session PIN ni connexion récente par mot de passe, seules les permissions `sales.create`, `returns.create`, `cash.*` (sauf `cash.view`), `catalog.view` et `store.view` restent ; sinon 403 `OPERATOR_SESSION_REQUIRED`.
+
+Contrat détaillé côté app : `docs/mobile/business-handoff.md`.
+
+### Permissions (ADR-0021)
+
+Chaque route métier déclare une permission (`app/core/permissions.py`), accordée selon le rôle du membre relu en base : `owner` (toutes), `manager` (sans gestion des membres, des appareils, des paramètres, de l'abonnement ni du compte), `cashier` (`catalog.view`, `sales.create`, `sales.view_own`, `cash.open`, `cash.close`, `store.view`). Refus : 403 `PERMISSION_DENIED`. Routes exemptées : authentification, `/members/me*`, `POST /stores`, `POST /devices/enroll`, routes publiques. Le caissier (`sales.view_own` sans `sales.view_all`) ne lit que ses ventes du jour.
+
+### Auteur des opérations (phase 6, ADR-0019)
+
+Ventes, retours, ouverture, mouvements et clôture de caisse acceptent un objet `author` : `{member_id, device_id, device_seq, auth_level: "server" | "device"}`. Contrôlé après l'idempotence ; la permission est exigée de l'expéditeur (route) et de l'auteur. Refus : 403 (`DEVICE_MISMATCH`, `MEMBER_NOT_IN_STORE`, `AUTHOR_NOT_SEEN_ON_DEVICE`, `MEMBER_DISABLED`, `AUTHOR_DEVICE_REVOKED`, `PERMISSION_DENIED`), ou `rejected` + `error_code` dans les lots de synchro. Sans `author` : accepté seulement dans une boutique à un seul membre actif, sinon 426 `UPGRADE_REQUIRED`. Les réponses exposent `performed_by_member_id` et `attribution_status` (`verified`, `offline_window`, `legacy`).
+
+Phase 6b : une opération d'un membre désactivé ou d'un appareil révoqué est classée par la séquence de l'appareil (jamais par son horloge) : `verified` si créée avant l'événement, `offline_window` (acceptée, à vérifier) si l'appareil ne le savait pas encore, refusée sinon (anomalie `attribution_anomaly` au journal). Un appareil révoqué qui présente un secret valide à `POST /auth/device/refresh` reçoit 401 `DEVICE_REVOKED` et enregistre un point `revocation_seen`.
+
+`GET /operations/to-review?cursor=&limit=` (`activity.view` : propriétaire et gérant) : ventes, retours, mouvements, ouvertures et clôtures de caisse en `offline_window`, triés par heure serveur de réception décroissante ; `{items: [{kind, id, member_id, device_id, device_seq, created_at, amount, received_at}], next_cursor, has_more}`.
+
+### Journal d'activité (phase 9)
+
+`GET /activity?member_id=&from=&to=&kind=&cursor=&limit=` (`activity.view` + formule Business, sinon 403 `PLAN_REQUIRED`) : ventes, retours, mouvements et sessions de caisse, ajustements de stock (hors ventes et retours) lus dans leurs tables, et événements de `store_activity_log` (`kind: event`, `event_type`), sans recopie. Tri par heure serveur (`at`) décroissante ; `member_id` filtre l'auteur ou le membre visé ; `{items: [{kind, event_type, id, member_id, target_member_id, device_id, at, client_at, attribution_status, amount, details}], next_cursor, has_more}`. Les modifications du catalogue sont journalisées par trigger (`product_*`, `category_*`, migration `c0c200c8fae6`) ; rien quand seul le stock change.
+
+`POST /sync/activity` (`store.view`, jeton d'appareil seul accepté) : lot de 50 événements de l'appareil au plus (`operator_switched`, `pin_locked`, `cash_handover_skipped`), chacun avec `id` client, `author` obligatoire, `occurred_at` et `details` en liste blanche (422 sinon). Résultats `created`, `already_exists`, `rejected` (`error_code` : refus d'auteur, `member_not_in_store`, `cash_session_not_found`) ou `failed`.
+
+En-têtes de contact sur `/sync/*`, `/cash-sessions*`, `POST /sales` et `POST /auth/device/refresh` : `X-Device-Seq-Head`, `X-Roster-Version` (facultatifs, entiers ≥ 0) ; réponse `X-Min-Next-Seq` (et `min_next_seq` dans le refresh).
 
 ### Profil
 
@@ -191,6 +251,8 @@ Note : pas de `POST /sales` direct. Les ventes sont créées uniquement via `/sy
 
 ```
 POST   /api/v1/sync/sales                Push événements ventes (batch)
+POST   /api/v1/sync/returns              Push retours (batch)
+POST   /api/v1/sync/activity             Push événements de l'appareil (batch, phase 9)
 PUT    /api/v1/sync/categories           Push état catégorie (à envoyer avant les produits)
 PUT    /api/v1/sync/products             Push état produit
 GET    /api/v1/sync/changes              Pull des changements depuis un timestamp
@@ -216,7 +278,7 @@ Historique : `limit` de 1 à 100 (défaut 50), `device_id` optionnel, tri `opene
 
 **Montants** : chaînes décimales dans le JSON, dans les requêtes comme dans les réponses. Les montants stockés reviennent avec 2 décimales (`"25000"` envoyé revient `"25000.00"`) ; un total nul du résumé peut revenir `"0"`. Le client doit les parser en `Decimal` et ne jamais comparer les chaînes.
 
-**Horodatages client** : `opened_at` (ouverture), `created_at` (mouvement) et `closed_at` (clôture) doivent porter un fuseau horaire et ne pas dépasser `now + 5 min` côté serveur (même règle que les ventes), sinon `VALIDATION_ERROR`.
+**Horodatages client** : `opened_at` (ouverture), `created_at` (mouvement) et `closed_at` (clôture) doivent porter un fuseau horaire, sinon `VALIDATION_ERROR`. Une heure en avance de plus de 5 min sur le serveur n'est pas refusée : l'opération est enregistrée à l'heure du serveur, et un renvoi du même contenu reste idempotent (même règle pour `created_at` des ventes et des retours, depuis la phase 10 ; avant, `VALIDATION_ERROR` bloquait tout le lot de synchro).
 
 **Retry (idempotence)** : un même UUID renvoyé avec le même contenu donne 200 et la ressource existante. Les champs comparés sont :
 
@@ -416,6 +478,9 @@ Implémenté dans `app/core/rate_limit.py` (fenêtre glissante, en mémoire) et 
 | `POST /auth/forgot-password` | 3 / h par email | 10 / h |
 | `POST /auth/register` | — | 10 / h |
 | `POST /auth/reset-password` | — | 10 / h |
+| `POST /auth/step-up` | 5 échecs / 15 min par compte (un succès remet à zéro) | — |
+| `POST /auth/operator` | 30 / 15 min par appareil ; barème par membre en base (ADR-0020) | 60 / min |
+| `POST /auth/activate` | 10 / 15 min par appareil ; code effacé après 5 échecs | — |
 
 Sur le login, seuls les échecs comptent et un succès remet les compteurs à zéro : une IP apporte au plus 5 échecs au compteur du numéro, donc bloquer un compte demande au moins 10 IP distinctes. Les limites strictes portent sur le compte visé : les opérateurs mobiles partagent souvent une IP entre de nombreux abonnés (CGNAT). Pas de limite sur les endpoints authentifiés. Le login admin a son propre verrouillage en base (5 échecs → 15 min).
 

@@ -83,6 +83,7 @@ class CashSessionRepository:
         closing_note: str | None,
         closed_at: datetime,
         closed_by: UUID,
+        author: dict[str, object] | None = None,
     ) -> bool:
         """Écrit la clôture en un seul UPDATE et rafraîchit `session` ; False si déjà close.
 
@@ -103,6 +104,7 @@ class CashSessionRepository:
                 closed_at=closed_at,
                 closed_by=closed_by,
                 closure_recorded_at=func.now(),
+                **(author or {}),
             )
             .execution_options(synchronize_session=False)
         )

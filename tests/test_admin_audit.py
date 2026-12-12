@@ -85,7 +85,7 @@ async def test_entry_survives_store_deletion(
     await db_session.commit()
 
     await db_session.execute(text("RESET ROLE"))
-    await db_session.execute(text("DELETE FROM stores WHERE id = :id"), {"id": store.id})
+    await db_session.execute(text("SELECT purge_store(:id)"), {"id": store.id})
     await db_session.commit()
 
     data = await _audit(client, headers)

@@ -10,6 +10,7 @@ from uuid import UUID
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.attribution import Author
 from app.core.exceptions import ValidationError
 from app.core.pagination import CursorPage, encode_cursor
 from app.modules.catalog.service import ProductService
@@ -18,6 +19,16 @@ from app.modules.inventory.repository import InventoryRepository
 from app.modules.inventory.schemas import StockMovementReason, StockMovementResponse
 
 logger = structlog.get_logger()
+
+
+def _author_columns(author: Author | None) -> dict[str, object]:
+    """Auteur d'un mouvement issu d'une vente ou d'un retour.
+
+    Sans auteur, le trigger pose le membre de la requête (app.actor_member_id).
+    """
+    if author is None or author.member_id is None:
+        return {}
+    return {"performed_by_member_id": author.member_id, "device_id": author.device_id}
 
 
 class InventoryService:
@@ -61,6 +72,7 @@ class InventoryService:
         sale_id: UUID,
         items: list[tuple[UUID, int]],
         user_id: UUID | None,
+        author: Author | None = None,
     ) -> None:
         """Décrémente le stock et trace un mouvement par item vendu.
 
@@ -81,6 +93,7 @@ class InventoryService:
                     sale_id=sale_id,
                     created_by=user_id,
                     note=None,
+                    **_author_columns(author),
                 )
                 await self.repo.create(movement)
             except Exception:
@@ -96,6 +109,7 @@ class InventoryService:
         sale_return_id: UUID,
         items: list[tuple[UUID, int]],
         user_id: UUID | None,
+        author: Author | None = None,
     ) -> None:
         """Remet en stock les articles revendables d'un retour (ADR-0010).
 
@@ -117,6 +131,7 @@ class InventoryService:
                 sale_return_id=sale_return_id,
                 created_by=user_id,
                 note=None,
+                **_author_columns(author),
             )
             await self.repo.create(movement)
 

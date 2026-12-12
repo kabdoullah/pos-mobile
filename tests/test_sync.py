@@ -16,6 +16,7 @@ from app.modules.auth.models import User
 from app.modules.catalog.models import Product
 from app.modules.sales.service import SaleService
 from app.modules.stores.models import Store
+from tests.factories import add_owner_member
 
 _DUMMY_HASH = "$argon2id$v=19$m=65536,t=3,p=4$dGVzdA$dGVzdGhhc2g"
 
@@ -35,11 +36,23 @@ async def _create_user(db: AsyncSession, email: str) -> User:
     return user
 
 
+async def _db_since(db: AsyncSession) -> str:
+    """`since` deux secondes avant l'horloge de la base.
+
+    `updated_at` et `synced_at` valent `now()`, l'heure du début de la
+    transaction de test : comparer à l'horloge Python rend le test instable
+    quand la préparation dépasse 2 s.
+    """
+    since = (await db.execute(text("SELECT now() - interval '2 seconds'"))).scalar_one()
+    return str(since.isoformat())
+
+
 async def _create_store(db: AsyncSession, owner_id: UUID, name: str = "Ma boutique") -> Store:
     store = Store(owner_id=owner_id, name=name)
     db.add(store)
     await db.flush()
     await db.refresh(store)
+    await add_owner_member(db, store)
     return store
 
 
@@ -266,11 +279,11 @@ async def test_sync_sales_batch_mixed_valid_invalid(
     original_create = SaleService.create_sale
 
     async def patched_create(
-        self: SaleService, store_id: UUID, payload: Any, user_id: UUID | None = None
+        self: SaleService, store_id: UUID, payload: Any, user_id: UUID | None = None, **kw: Any
     ) -> Any:
         if payload.id == sale_id_fail:
             raise ValueError("Forced failure")
-        return await original_create(self, store_id, payload, user_id)
+        return await original_create(self, store_id, payload, user_id, **kw)
 
     with patch.object(SaleService, "create_sale", patched_create):
         response = await client.post(
@@ -337,11 +350,11 @@ async def test_sync_sales_batch_internal_error_isolated(
     original_create = SaleService.create_sale
 
     async def patched_create(
-        self: SaleService, store_id: UUID, payload: Any, user_id: UUID | None = None
+        self: SaleService, store_id: UUID, payload: Any, user_id: UUID | None = None, **kw: Any
     ) -> Any:
         if payload.id == sale_id_fail:
             raise RuntimeError("Internal error")
-        return await original_create(self, store_id, payload, user_id)
+        return await original_create(self, store_id, payload, user_id, **kw)
 
     with patch.object(SaleService, "create_sale", patched_create):
         response = await client.post(
@@ -644,7 +657,7 @@ async def test_sync_changes_product_recently_modified(
     store = await _create_store(db_session, user.id)
     await db_session.commit()
 
-    since = (datetime.now(UTC) - timedelta(seconds=2)).isoformat()
+    since = await _db_since(db_session)
     product = await _create_product(db_session, store.id, name="Produit récent")
 
     response = await client.get(
@@ -667,7 +680,7 @@ async def test_sync_changes_sale_recently_synced(
     store = await _create_store(db_session, user.id)
     await db_session.commit()
 
-    since = (datetime.now(UTC) - timedelta(seconds=2)).isoformat()
+    since = await _db_since(db_session)
     headers = _headers(user.id, store.id)
     sale_id = uuid4()
     await client.post(
@@ -698,7 +711,7 @@ async def test_sync_changes_includes_soft_deleted(
     await db_session.commit()
 
     headers = _headers(user.id, store.id)
-    since = (datetime.now(UTC) - timedelta(seconds=2)).isoformat()
+    since = await _db_since(db_session)
 
     # Soft-delete via l'endpoint sync (client plus récent)
     await client.put(

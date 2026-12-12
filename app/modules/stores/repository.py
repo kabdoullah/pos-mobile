@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import set_store_context
 from app.core.images import ProcessedImage
 from app.modules.stores.models import Store, StoreLogo
 
@@ -23,7 +24,11 @@ class StoreRepository:
         return result.scalar_one_or_none()
 
     async def get_by_owner_id(self, owner_id: UUID) -> Store | None:
-        """Retourne la boutique d'un utilisateur, ou None.
+        """Retourne la boutique dont l'utilisateur est propriétaire (stores.owner_id), ou None.
+
+        Ne sert plus qu'à la suppression de compte : la boutique d'un compte se
+        résout par son appartenance (MemberService, ADR-0019). Retirée à la
+        contraction, avec stores.owner_id et store_id_for_owner.
 
         Sous RLS, une boutique n'est visible qu'une fois app.current_store_id
         posé sur son id : on obtient d'abord l'id par store_id_for_owner
@@ -41,8 +46,7 @@ class StoreRepository:
 
     async def set_store_context(self, store_id: UUID) -> None:
         """Pose app.current_store_id pour la transaction en cours (RLS)."""
-        # SET LOCAL n'accepte pas de paramètre bindé ; un UUID est sûr à inliner.
-        await self.db.execute(text(f"SET LOCAL app.current_store_id = '{store_id}'"))
+        await set_store_context(self.db, store_id)
 
     async def purge(self, store: Store) -> None:
         """Supprime la boutique et toutes ses données (fonction SQL purge_store, ADR-0011).

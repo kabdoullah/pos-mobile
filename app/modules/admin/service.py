@@ -30,6 +30,7 @@ from app.modules.admin.schemas import (
     PlatformMetrics,
 )
 from app.modules.auth.service import UserService
+from app.modules.members.service import MemberService
 from app.modules.stores.service import StoreService
 from app.modules.subscriptions.schemas import (
     AdminPaymentRequestItem,
@@ -245,6 +246,8 @@ class AdminService:
         admin_uuid, admin_email = await self._admin(admin_id)
         if approve:
             request, period = await subscriptions.approve(request_id, admin_id)
+            # Retour en Business : les employés suspendus reviennent aussitôt (§9.8).
+            await MemberService(self.db).reconcile_plan(request.store_id)
             note = (
                 f"{request.plan} {request.amount_fcfa} FCFA, "
                 f"ref {request.wave_reference or '-'}, "

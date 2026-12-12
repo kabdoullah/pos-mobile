@@ -7,8 +7,11 @@ from zoneinfo import ZoneInfo
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.attribution import Actor, operation_columns
 from app.core.exceptions import NotFoundError
 from app.core.pagination import CursorPage, encode_cursor
+from app.core.permissions import Permission
+from app.modules.attribution.service import AttributionService
 from app.modules.catalog.repository import ProductRepository
 from app.modules.inventory.service import InventoryService
 from app.modules.sales.models import Sale, SaleItem
@@ -37,17 +40,32 @@ class SaleService:
         self.inventory_service = InventoryService(db)
 
     async def create_sale(
-        self, store_id: UUID, payload: SaleCreate, user_id: UUID | None = None
+        self,
+        store_id: UUID,
+        payload: SaleCreate,
+        user_id: UUID | None = None,
+        *,
+        actor: Actor | None = None,
     ) -> tuple[Sale, bool]:
         """Crée une vente de manière idempotente.
 
         Retourne (sale, was_created). was_created=False si la vente existait déjà.
         Si un product_id n'existe plus côté serveur, forçe product_id=NULL
         mais conserve le snapshot (nom + prix) tel qu'envoyé par le client.
+        Avec `actor` (requête HTTP), l'auteur est contrôlé après l'idempotence
+        (§9.5) : un renvoi n'est jamais refusé. Sans `actor` (appel interne),
+        aucune colonne d'auteur.
         """
         existing = await self.repo.get_by_id(payload.id)
         if existing is not None:
             return existing, False
+        author = (
+            await AttributionService(self.db).resolve(
+                actor, payload.author, Permission.SALES_CREATE
+            )
+            if actor is not None
+            else None
+        )
 
         items: list[SaleItem] = []
         for item_payload in payload.items:
@@ -93,6 +111,7 @@ class SaleService:
             discount_amount=payload.discount_amount,
             created_by=user_id,
             cash_session_id=payload.cash_session_id,
+            **operation_columns(author),
         )
 
         created_sale, was_created = await self.repo.create_sale_atomic(sale, items)
@@ -102,7 +121,7 @@ class SaleService:
                 (item.product_id, item.quantity) for item in items if item.product_id is not None
             ]
             await self.inventory_service.record_sale_movements(
-                store_id, created_sale.id, resolved_items, user_id
+                store_id, created_sale.id, resolved_items, user_id, author
             )
 
         return created_sale, was_created
@@ -113,6 +132,12 @@ class SaleService:
         if sale is None:
             raise NotFoundError("Sale not found.")
         return sale
+
+    @staticmethod
+    def today_start() -> datetime:
+        """Début du jour en cours, fuseau Africa/Abidjan."""
+        now = datetime.now(_TZ_ABIDJAN)
+        return now.replace(hour=0, minute=0, second=0, microsecond=0)
 
     async def get_sale_for_update(self, sale_id: UUID) -> Sale | None:
         """Vente avec ses lignes, verrouillée jusqu'à la fin de la transaction."""
@@ -130,10 +155,16 @@ class SaleService:
         limit: int,
         date_from: datetime | None,
         date_to: datetime | None,
+        member_id: UUID | None = None,
     ) -> CursorPage[SaleResponse]:
-        """Liste paginée des ventes de la boutique."""
+        """Liste paginée des ventes de la boutique (d'un membre si `member_id`)."""
         rows, has_more = await self.repo.list_sales(
-            store_id=store_id, cursor=cursor, limit=limit, date_from=date_from, date_to=date_to
+            store_id=store_id,
+            cursor=cursor,
+            limit=limit,
+            date_from=date_from,
+            date_to=date_to,
+            member_id=member_id,
         )
         items = [SaleResponse.model_validate(s) for s in rows]
         next_cursor: str | None = None
@@ -144,10 +175,14 @@ class SaleService:
             )
         return CursorPage(items=items, next_cursor=next_cursor, has_more=has_more)
 
-    async def get_today_summary(self, store_id: UUID) -> DailySalesSummary:
-        """Résumé des ventes du jour dans le fuseau Africa/Abidjan."""
+    async def get_today_summary(
+        self, store_id: UUID, member_id: UUID | None = None
+    ) -> DailySalesSummary:
+        """Résumé des ventes du jour dans le fuseau Africa/Abidjan (d'un membre si `member_id`)."""
         today = datetime.now(_TZ_ABIDJAN).date()
-        raw = await self.repo.get_daily_summary(store_id=store_id, target_date=today)
+        raw = await self.repo.get_daily_summary(
+            store_id=store_id, target_date=today, member_id=member_id
+        )
 
         by_payment_method = {
             row["payment_method"]: PaymentMethodSummary(

@@ -103,3 +103,13 @@ Approche Git-like où on stocke à la fois l'état au moment du dernier sync et 
 - Passage en multi-vendeurs où plusieurs personnes peuvent modifier le catalogue simultanément (vraisemblablement mauvais à gérer en LWW)
 - Besoin d'un audit log complet pour des raisons réglementaires ou juridiques
 - Apparition de cas d'usage où "voyager dans le temps" sur les données serait utile (ex: voir l'état du catalogue à une date donnée)
+
+## Amendement — 5 décembre 2026 (ADR-0019, phase 6a)
+
+Chaque opération de la file (vente, retour, ouverture, mouvement et clôture de caisse) porte une enveloppe `author` capturée à sa création sur l'appareil : `member_id`, `device_id` (`store_devices.id`), `device_seq` (compteur strictement croissant de l'appareil) et `auth_level` (`server` ou `device`). La file ne dépend plus de l'opérateur connecté. La permission est vérifiée sur l'**expéditeur** (route) **et** sur l'**auteur** de chaque opération : l'enveloppe est déclarée par l'app, elle n'élargit jamais les droits de l'opérateur connecté. Une file qui contient des opérations d'un autre membre part avec le jeton d'appareil.
+
+Ordre des contrôles (§9.5 du document de conception) : idempotence d'abord (un renvoi n'est jamais refusé), puis appareil, appartenance, permission de l'auteur, formule, règles métier (la permission de l'expéditeur est vérifiée avant, par la route). Un refus d'auteur est définitif : `rejected` avec `error_code` (`device_mismatch`, `member_not_in_store`, `member_disabled`, `permission_denied`) ; les ventes ont désormais ce statut `rejected`. Une opération sans enveloppe (ancienne app) n'est acceptée que si la boutique n'a qu'un membre actif (`attribution_status = legacy`) ; sinon tout le lot échoue en 426 `UPGRADE_REQUIRED`.
+
+Chaque appel de synchronisation (et `POST /auth/device/refresh`) est un **contact** : l'app envoie `X-Device-Seq-Head` et `X-Roster-Version`, le serveur écrit un point de contrôle (`device_checkpoints`) quand l'une des deux valeurs change et renvoie `X-Min-Next-Seq` (`min_next_seq` dans la réponse du refresh). Le classement des opérations faites hors ligne après une désactivation ou une révocation (`offline_window`) arrive en phase 6b.
+
+Le dernier auteur d'un produit ou d'une catégorie (`updated_by_member_id`) est posé par trigger depuis le membre de la requête : il répond en partie au « qui a changé le prix ».

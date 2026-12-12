@@ -2,7 +2,7 @@
 
 ## Statut
 
-Accepté — 7 juin 2026. Supersedes ADR-0004.
+Accepté — 7 juin 2026. Supersedes ADR-0004. Remplacé en partie par ADR-0019 (Ma Caisse Business : PIN par membre, à 6 chiffres, vérifié par le serveur en ligne).
 
 ## Contexte
 

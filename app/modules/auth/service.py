@@ -11,22 +11,30 @@ from pydantic import EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.db import assert_store_active
 from app.core.email import EmailService, password_reset_link
 from app.core.exceptions import (
     ConflictError,
     ForbiddenError,
+    LegacyRefreshExpiredError,
     NotFoundError,
     StoreSuspendedError,
     UnauthorizedError,
     ValidationError,
 )
 from app.core.security import (
+    PASSWORD_AUTH_LEVEL,
+    access_token_lifetime,
     create_access_token,
     create_refresh_token,
+    create_step_up_token,
+    decode_expired_access_token,
     decode_token,
     hash_password,
+    session_revoked,
     verify_password,
 )
+from app.modules.attribution.service import AttributionService
 from app.modules.auth import schemas
 from app.modules.auth.models import User
 from app.modules.auth.repository import (
@@ -34,6 +42,9 @@ from app.modules.auth.repository import (
     PasswordResetTokenRepository,
     UserRepository,
 )
+from app.modules.devices.schemas import DeviceInfo, DeviceRevokeReason, EnrolledDevice
+from app.modules.devices.service import DeviceService
+from app.modules.members.service import MemberService, PinService
 from app.modules.stores.service import StoreService
 
 logger = structlog.get_logger()
@@ -196,6 +207,11 @@ class AuthService:
             raise UnauthorizedError("Account is disabled.")
 
         store_id = await self._active_store_id(user.id)
+        if store_id is not None:
+            # Formule réconciliée à chaque connexion (§9.8, TD-3).
+            await MemberService(self.db).reconcile_plan(store_id)
+        if payload.device is not None:
+            return await self._enroll(user.id, payload.device, password=True)
 
         return schemas.TokenResponse(
             access_token=create_access_token(user.id, store_id),
@@ -204,7 +220,123 @@ class AuthService:
         )
 
     async def refresh(self, refresh_token: str) -> schemas.TokenResponse:
-        """Renouvelle l'access token à partir d'un refresh valide."""
+        """Renouvelle l'access token à partir d'un refresh JWT historique."""
+        user = await self._user_from_legacy_refresh(refresh_token)
+        store_id = await self._active_store_id(user.id)
+
+        return schemas.TokenResponse(
+            access_token=create_access_token(user.id, store_id),
+            refresh_token=create_refresh_token(user.id),
+            expires_in=settings.jwt_access_token_expire_minutes * 60,
+        )
+
+    async def enroll_with_legacy_refresh(
+        self, refresh_token: str, device: DeviceInfo
+    ) -> schemas.TokenResponse:
+        """Transition (DM-14) : l'app déjà connectée enregistre son appareil sans mot de passe."""
+        user = await self._user_from_legacy_refresh(refresh_token)
+        await self._active_store_id(user.id)
+        return await self._enroll(user.id, device)
+
+    async def device_refresh(
+        self,
+        device_refresh: str,
+        operator_token: str | None = None,
+        seq_head: int | None = None,
+        roster_version: int | None = None,
+        app_build: int | None = None,
+    ) -> schemas.TokenResponse:
+        """Renouvelle le jeton d'un appareil enregistré par son secret, qui tourne (TD-11).
+
+        Le jeton porte le compte du propriétaire qui a enregistré l'appareil.
+        Avec `operator_token`, renouvelle aussi la session d'opérateur en cours
+        (mêmes `osid`/`osat`, 12 h au plus, ADR-0020) ; un refus ne fait pas
+        échouer la requête : le motif est renvoyé, l'app redemande le PIN.
+        Contact de l'appareil (§9.3) : point de contrôle et `min_next_seq` ;
+        delta des membres depuis `roster_version` (§7.3).
+        """
+        enrolled = await DeviceService(self.db).refresh(
+            device_refresh, seq_head, roster_version, app_build
+        )
+        user_id = await MemberService(self.db).account_of(enrolled.member_id)
+        user = await self.repo.get_by_id(user_id) if user_id is not None else None
+        if user is None or not user.is_active:
+            raise UnauthorizedError("User not found or disabled.")
+        await assert_store_active(self.db, enrolled.store_id)
+        await MemberService(self.db).reconcile_plan(enrolled.store_id)
+        response = self._device_tokens(user.id, enrolled)
+        response.min_next_seq = await AttributionService(self.db).record_contact(
+            enrolled.store_id, enrolled.device_id, seq_head, roster_version
+        )
+        response.roster = await MemberService(self.db).roster_delta(
+            enrolled.store_id, roster_version
+        )
+        if operator_token is not None:
+            claims = decode_expired_access_token(operator_token)
+            if claims is None:
+                response.operator_session_end_reason = "invalid"
+            else:
+                operator, reason = await PinService(self.db).renew_session(
+                    user.id, enrolled.store_id, enrolled.device_id, claims
+                )
+                response.operator = operator
+                response.operator_session_end_reason = reason
+        return response
+
+    async def step_up(
+        self, user_id: UUID, device_id: UUID | None, member_id: UUID | None, password: str
+    ) -> schemas.StepUpResponse:
+        """Authentification renforcée : jeton de 5 min lié au compte et à l'appareil.
+
+        Mauvais mot de passe : 403 (et non 401, qui ferait rafraîchir le jeton).
+        """
+        user = await self.repo.get_by_id(user_id)
+        if user is None or not verify_password(password, user.password_hash):
+            raise ForbiddenError("Invalid password.")
+        return schemas.StepUpResponse(
+            step_up_token=create_step_up_token(user.id, device_id, member_id),
+            expires_in=settings.step_up_token_expire_minutes * 60,
+        )
+
+    async def _enroll(
+        self, user_id: UUID, device: DeviceInfo, *, password: bool = False
+    ) -> schemas.TokenResponse:
+        enrolled = await DeviceService(self.db).enroll_for_user(user_id, device)
+        # Les refresh JWT historiques déjà émis ne servent plus : un refresh volé
+        # ne peut ni réenregistrer un appareil révoqué, ni ouvrir de session.
+        await self.repo.cut_off_legacy_refresh(user_id)
+        return self._device_tokens(user_id, enrolled, password=password)
+
+    @staticmethod
+    def _device_tokens(
+        user_id: UUID, enrolled: EnrolledDevice, *, password: bool = False
+    ) -> schemas.TokenResponse:
+        """Jetons d'un appareil. `password` : le propriétaire vient de taper son mot
+        de passe ; seul ce jeton garde ses droits quand la boutique a des employés
+        actifs (phase 7b). Un jeton renouvelé par le secret de l'appareil, non.
+        """
+        return schemas.TokenResponse(
+            access_token=create_access_token(
+                user_id,
+                enrolled.store_id,
+                enrolled.device_id,
+                enrolled.member_id,
+                auth_level=PASSWORD_AUTH_LEVEL if password else None,
+            ),
+            expires_in=access_token_lifetime(enrolled.device_id),
+            device_id=enrolled.device_id,
+            device_refresh=enrolled.device_refresh,
+            member_id=enrolled.member_id,
+        )
+
+    async def _user_from_legacy_refresh(self, refresh_token: str) -> User:
+        """Compte d'un refresh JWT historique encore valable (fin : LEGACY_REFRESH_UNTIL)."""
+        until = settings.legacy_refresh_until
+        if until is not None:
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=UTC)
+            if datetime.now(UTC) >= until:
+                raise LegacyRefreshExpiredError
         payload = decode_token(refresh_token)
         if payload is None or payload.get("type") != "refresh":
             raise UnauthorizedError("Invalid or expired refresh token.")
@@ -213,14 +345,13 @@ class AuthService:
         user = await self.repo.get_by_id(user_id)
         if user is None or not user.is_active:
             raise UnauthorizedError("User not found or disabled.")
-
-        store_id = await self._active_store_id(user.id)
-
-        return schemas.TokenResponse(
-            access_token=create_access_token(user.id, store_id),
-            refresh_token=create_refresh_token(user.id),
-            expires_in=settings.jwt_access_token_expire_minutes * 60,
-        )
+        # Refresh antérieur au dernier changement de mot de passe, ou ancien
+        # refresh sans iat après un changement : session révoquée (TD-4).
+        if session_revoked(payload.get("iat"), user.password_changed_at) or session_revoked(
+            payload.get("iat"), user.legacy_refresh_cutoff_at
+        ):
+            raise UnauthorizedError("Session expired.")
+        return user
 
     async def send_password_reset(self, email: EmailStr) -> None:
         """Envoie un email de réinitialisation, uniquement vers une adresse vérifiée.
@@ -262,6 +393,8 @@ class AuthService:
         await self.repo.update_password(user, hash_password(new_password))
         # Les autres liens encore valides (email, support) ne doivent plus servir.
         await self.password_reset_repo.invalidate_unused(user.id)
+        # Un mot de passe compromis a pu enregistrer un appareil inconnu (DM-13).
+        await DeviceService(self.db).revoke_all_for_user(user.id, DeviceRevokeReason.PASSWORD_RESET)
 
 
 class UserService:
@@ -283,6 +416,8 @@ class UserService:
         user = await self.get_me(user_id)
         if "display_name" in payload.model_fields_set:
             user = await self.repo.update_display_name(user, payload.display_name)
+            # Le membre propriétaire porte le même nom (ADR-0019).
+            await MemberService(self.db).sync_owner_display_name(user.id, user.display_name)
         return user
 
     async def delete_me(self, user_id: UUID, password: str) -> None:

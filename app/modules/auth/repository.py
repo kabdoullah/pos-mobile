@@ -48,9 +48,22 @@ class UserRepository:
         await self.db.refresh(user)
         return user
 
+    async def cut_off_legacy_refresh(self, user_id: UUID) -> None:
+        """Refuse désormais les refresh JWT historiques déjà émis pour ce compte."""
+        await self.db.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(legacy_refresh_cutoff_at=datetime.now(UTC))
+        )
+
     async def update_password(self, user: User, new_password_hash: str) -> User:
-        """Met à jour le mot de passe d'un utilisateur."""
+        """Met à jour le mot de passe et révoque toutes les sessions antérieures (TD-4).
+
+        L'horloge est celle de l'API, comme l'`iat` des jetons : un jeton émis
+        après cet instant reste valable, tout jeton antérieur est refusé.
+        """
         user.password_hash = new_password_hash
+        user.password_changed_at = datetime.now(UTC)
         await self.db.flush()
         return user
 

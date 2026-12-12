@@ -65,3 +65,10 @@ Rejetée : le client est modifiable. L'app filtre pour l'ergonomie, le serveur d
 - Volume de demandes trop élevé pour une validation manuelle.
 - Intégration d'une passerelle de paiement.
 - Besoin de prorata ou de facturation annuelle.
+
+## Amendement — 5 décembre 2026 (Business, phase 7b : déclassement)
+
+- La fin d'une période n'était pas un événement. `MemberService.reconcile_plan` (§9.8, TD-3) en fait un : Business perdu avec des employés actifs → ils passent en `plan_downgrade` (`disabled_at` = fin de la dernière période Business, heure serveur), `stores.members_plan_suspended_at` posé, une incrémentation de `roster_version`, événement `members_plan_suspended` ; retour en Business → seuls les `plan_downgrade` sont réactivés (`members_plan_restored`). Les membres désactivés à la main ne sont jamais touchés.
+- Déclencheurs : connexion, refresh d'appareil, `/auth/operator`, `/auth/activate`, toute requête `/sync/*` (avant le classement des opérations), gestion des membres, validation d'un paiement par l'admin ; et une tâche horaire (`python -m app.jobs.reconcile_plans`, cron du compte `deploy`, ADR-0018) pour les boutiques sans activité.
+- Verrou de la ligne `stores` après une lecture rapide sans verrou : deux réconciliations concurrentes n'écrivent qu'une fois, et les requêtes sans changement ne prennent aucun verrou.
+- `SubscriptionService.allows` et `feature_ended_at` complètent `require` ; `allows` passe par `require`, donc par les mêmes règles (et le même neutralisant de test).
