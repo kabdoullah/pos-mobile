@@ -114,16 +114,14 @@ PLANS: dict[Plan, PlanSpec] = {
             Feature.advanced_reports,
             Feature.priority_support,
         },
+        # Rapports avancés et assistance prioritaire ne sont pas annoncés tant
+        # qu'ils n'existent pas (ADR-0017).
         highlights=(
             "Tout Starter",
             "Gestion des employés",
             "Rôles et permissions",
             "Suivi des activités par employé",
-            "Rapports avancés",
-            "Assistance prioritaire",
         ),
-        # Retirée de la vente tant que ses fonctionnalités n'existent pas (ADR-0017).
-        on_sale=False,
     ),
 }
 
