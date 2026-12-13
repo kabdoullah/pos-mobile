@@ -142,6 +142,13 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 - Formules en vente : `discovery`, `starter`. Business reste à `on_sale=False`. Connexion, synchro et vente pas encore testées en production.
 - `MIN_APP_BUILD` laissé à 15 : la 1.8.0 est sur le Play Store, mais l'App Store propose encore la 1.7.1. Le réglage vaut pour les deux plateformes et bloquerait les iPhone.
 
+### 2026-12-13 — recette : l'app Android 1.8.0 (16) ne contient pas Business
+
+- Recette avec la 1.8.0 du Play Store (compte gratuit) : connexion, caisse, ventes et stock OK, aucune erreur serveur. Mais aucun appareil enregistré et ventes en `attribution_status = legacy`.
+- Cause : l'AAB 1.8.0 (16) contient l'ancien binaire Dart du 30 novembre (1.7.1). Gradle avait gardé un ancien `libapp.so` dans ses sorties intermédiaires. L'archive iOS de la 1.8.0 contient bien Business. Le backend n'est pas en cause.
+- Cette version fonctionne avec le backend actuel (session historique), sans les nouveautés. Correctif : 1.8.1 (17), construite depuis des caches vides ; `make build-aab` refuse désormais un artefact dont le code Dart n'est pas celui qui vient d'être compilé (`tool/check_dart_binary.py` de `pos-mobile-app`).
+- Les seuils passent de 16 à 17 : avec 16, les Android en 1.8.0 ne seraient jamais obligés de se mettre à jour. Le réglage vaut aussi pour iOS : la 17 doit être publiée sur les deux stores.
+
 ### À faire
 
 - [x] Au déploiement de la formule Business en production : installer la ligne cron de `scripts/reconcile-plans.sh prod` dans la crontab de `deploy` (runbook, « Réconciliation horaire des formules »).
@@ -150,9 +157,10 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 - [ ] Autoriser l'IP du VPS dans Brevo (premier envoi refusé en 401).
 - [x] Renseigner `ANDROID_CERT_SHA256_FINGERPRINTS` (une première valeur sans guillemets a fait planter l'API au redémarrage : 502 jusqu'à correction).
 - [x] Publier la 1.7.1 (15) sur le Play Store et l'App Store, puis `MIN_APP_BUILD=15`.
-- [ ] Recette Business en production avec un compte jetable (connexion avec appareil, refresh, vente), puis suppression du compte.
-- [ ] Quand la 1.8.0 (16) est disponible sur l'App Store : `MEMBERS_MIN_APP_BUILD=16`, puis PR `on_sale=True` pour Business.
-- [ ] Quelques jours après, une fois les commerçants à jour : `MIN_APP_BUILD=16`.
+- [ ] Publier la 1.8.1 (17) sur le Play Store et l'App Store.
+- [ ] Recette en production avec la 1.8.1 (connexion avec appareil, refresh, vente), et recette Business sur le staging (employé, PIN, vente, activité).
+- [ ] Quand la 1.8.1 (17) est disponible sur les deux stores et les recettes réussies : `MEMBERS_MIN_APP_BUILD=17`, puis PR `on_sale=True` pour Business.
+- [ ] Quelques jours après, une fois les commerçants à jour : `MIN_APP_BUILD=17`.
 - [ ] App : sur iPhone, le bouton « Mettre à jour » du blocage ouvre le Play Store au lieu de l'App Store (`update_required_gate.dart`).
 - [x] Vérifier la première sauvegarde du cron dans `backup.log` (OK le 2026-12-01 et le 2026-12-02).
 
