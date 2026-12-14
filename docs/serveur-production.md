@@ -162,7 +162,7 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 - [x] Au déploiement de la formule Business en production : installer la ligne cron de `scripts/reconcile-plans.sh prod` dans la crontab de `deploy` (runbook, « Réconciliation horaire des formules »).
 - [x] Avant le déploiement de la formule Business en production : générer `PIN_PEPPER` dans `.env` et le sauvegarder hors du serveur et de B2 (runbook, « Poivre des PIN »).
 - [ ] Remplacer l'application key B2 (affichée en clair pendant la configuration de rclone) et supprimer l'ancienne — procédure « Remplacer la clé B2 » du runbook.
-- [ ] Autoriser l'IP du VPS dans Brevo (premier envoi refusé en 401).
+- [x] Autoriser l'IP du VPS dans Brevo (premier envoi refusé en 401). Vérifié le 2026-12-14 : 41 envois depuis le 1er décembre, 32 délivrés.
 - [x] Renseigner `ANDROID_CERT_SHA256_FINGERPRINTS` (une première valeur sans guillemets a fait planter l'API au redémarrage : 502 jusqu'à correction).
 - [x] Publier la 1.7.1 (15) sur le Play Store et l'App Store, puis `MIN_APP_BUILD=15`.
 - [x] Publier la 1.8.1 (17) sur le Play Store et l'App Store.
