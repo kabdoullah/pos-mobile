@@ -2,7 +2,7 @@
 
 > État réel du serveur qui héberge l'API, à tenir à jour à chaque changement. Les procédures (comment faire) sont dans le [runbook](runbook.md) ; la décision d'hébergement dans l'[ADR-0018](adr/0018-hebergement-vps-contabo.md).
 >
-> Dernière mise à jour : 13 décembre 2026 (backend Business en production, hors vente).
+> Dernière mise à jour : 14 décembre 2026 (Business en vente).
 
 Aucun secret dans ce fichier (le dépôt est public) : seulement où chaque secret est rangé.
 
@@ -149,6 +149,14 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 - Cette version fonctionne avec le backend actuel (session historique), sans les nouveautés. Correctif : 1.8.1 (17), construite depuis des caches vides ; `make build-aab` refuse désormais un artefact dont le code Dart n'est pas celui qui vient d'être compilé (`tool/check_dart_binary.py` de `pos-mobile-app`).
 - Les seuils passent de 16 à 17 : avec 16, les Android en 1.8.0 ne seraient jamais obligés de se mettre à jour. Le réglage vaut aussi pour iOS : la 17 doit être publiée sur les deux stores.
 
+### 2026-12-14 — Business en vente
+
+- App 1.8.1 (17) disponible sur le Play Store et l'App Store ; recettes faites le 13 décembre (production avec un compte gratuit sur Android, staging pour les employés).
+- Sauvegarde préalable `manual/pos-2026-12-14T091954Z.dump.gpg`, copie vérifiée sur B2.
+- `.env` : `MEMBERS_MIN_APP_BUILD=17` (ancien fichier : `.env.bak-2026-12-14T092042`, droits 600). `MIN_APP_BUILD` reste à 15.
+- Déploiement de `abfdda4` à `21d6112` (PR #54 et #55), aucune migration (`c0c200c8fae6`). API `healthy`, `check-db-roles.sh` OK. Image précédente gardée : `pos-mobile-api:rollback-abfdda4`.
+- Formules en vente : `discovery`, `starter`, `business` (4 000 FCFA). Pour la retirer : `on_sale=False` dans `plans.py`, puis déploiement ; les périodes payées gardent leurs droits.
+
 ### À faire
 
 - [x] Au déploiement de la formule Business en production : installer la ligne cron de `scripts/reconcile-plans.sh prod` dans la crontab de `deploy` (runbook, « Réconciliation horaire des formules »).
@@ -157,9 +165,9 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 - [ ] Autoriser l'IP du VPS dans Brevo (premier envoi refusé en 401).
 - [x] Renseigner `ANDROID_CERT_SHA256_FINGERPRINTS` (une première valeur sans guillemets a fait planter l'API au redémarrage : 502 jusqu'à correction).
 - [x] Publier la 1.7.1 (15) sur le Play Store et l'App Store, puis `MIN_APP_BUILD=15`.
-- [ ] Publier la 1.8.1 (17) sur le Play Store et l'App Store.
-- [ ] Recette en production avec la 1.8.1 (connexion avec appareil, refresh, vente), et recette Business sur le staging (employé, PIN, vente, activité).
-- [ ] Quand la 1.8.1 (17) est disponible sur les deux stores et les recettes réussies : `MEMBERS_MIN_APP_BUILD=17`, puis PR `on_sale=True` pour Business.
+- [x] Publier la 1.8.1 (17) sur le Play Store et l'App Store.
+- [x] Recette en production avec la 1.8.1 (connexion avec appareil, refresh, vente), et recette Business sur le staging (employé, PIN, vente, activité).
+- [x] Quand la 1.8.1 (17) est disponible sur les deux stores et les recettes réussies : `MEMBERS_MIN_APP_BUILD=17`, puis PR `on_sale=True` pour Business.
 - [ ] Quelques jours après, une fois les commerçants à jour : `MIN_APP_BUILD=17`.
 - [ ] App : sur iPhone, le bouton « Mettre à jour » du blocage ouvre le Play Store au lieu de l'App Store (`update_required_gate.dart`).
 - [x] Vérifier la première sauvegarde du cron dans `backup.log` (OK le 2026-12-01 et le 2026-12-02).
