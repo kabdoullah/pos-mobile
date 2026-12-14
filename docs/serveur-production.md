@@ -2,7 +2,7 @@
 
 > État réel du serveur qui héberge l'API, à tenir à jour à chaque changement. Les procédures (comment faire) sont dans le [runbook](runbook.md) ; la décision d'hébergement dans l'[ADR-0018](adr/0018-hebergement-vps-contabo.md).
 >
-> Dernière mise à jour : 30 novembre 2026 (mise en service).
+> Dernière mise à jour : 13 décembre 2026 (backend Business en production, hors vente).
 
 Aucun secret dans ce fichier (le dépôt est public) : seulement où chaque secret est rangé.
 
@@ -60,7 +60,7 @@ Dépôt cloné dans `/home/deploy/pos-mobile` (branche `main`, dépôt public, p
 | Groupe | Origine des valeurs |
 | --- | --- |
 | `POSTGRES_PASSWORD`, `POS_APP_PASSWORD`, `JWT_SECRET_KEY`, `ADMIN_JWT_SECRET` | générés sur le serveur (`openssl rand -hex`) à la mise en service ; ils n'existent que dans ce fichier |
-| `PIN_PEPPER` (ADR-0020) | **pas encore en production** : à générer sur le serveur avant le déploiement de la formule Business (runbook, « Poivre des PIN ») ; présent sur le staging depuis le 2026-12-04 |
+| `PIN_PEPPER` (ADR-0020) | généré sur le serveur (runbook, « Poivre des PIN ») : staging depuis le 2026-12-04, production depuis le 2026-12-13 ; copie dans le gestionnaire de mots de passe du mainteneur, jamais sur B2 |
 | `DATABASE_URL` (`pos_app`), `MIGRATION_DATABASE_URL` (`pos`) | construits à partir des deux mots de passe ci-dessus |
 | `API_DOMAIN`, `APP_FRONTEND_URL` | `macaisse-api.duckdns.org` |
 | Brevo, `ADMIN_*`, `CORS_ORIGINS`, `ANDROID_*`, `SUPPORT_*`, `MIN_APP_BUILD` | repris de l'ancien hébergement Render |
@@ -133,14 +133,35 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 - Script `scripts/reconcile-plans.sh`, planifié dans la **crontab de `deploy`** (minute 17, toutes les heures), journal `/home/deploy/logs/reconcile-<env>.log` ; runbook, « Réconciliation horaire des formules ». `/etc/cron.d` exige sudo avec mot de passe : non utilisé pour cette tâche.
 - Staging : ligne installée le 2026-12-06 dans la crontab de `deploy` (`17 * * * * /home/deploy/pos-mobile-staging/scripts/reconcile-plans.sh staging >> /home/deploy/logs/reconcile-staging.log 2>&1`), testée avec l'environnement minimal de cron (`reconcile-plans staging OK`) et par la recette de la phase 7b (période Business expirée → employé `plan_downgrade`, puis réactivé). Production : à installer au déploiement de la formule Business.
 
+### 2026-12-13 — backend Business en production (hors vente)
+
+- Sauvegarde préalable `manual/pos-2026-12-13T091401Z.dump.gpg`, copie vérifiée sur B2.
+- `PIN_PEPPER` généré dans `.env` sans être affiché (copie de l'ancien fichier : `.env.bak-2026-12-13`, droits 600), puis sauvegardé hors du serveur par le mainteneur.
+- Déploiement de `d32f40f` à `abfdda4` (PR #51) : 10 migrations, de `c8e1f4a2b7d9` à `c0c200c8fae6`. API `healthy`, `check-db-roles.sh` OK, 37 comptes et 37 boutiques, un propriétaire par boutique dans `store_members`. Ancienne image gardée : `pos-mobile-api:rollback-d32f40f` (inutilisable seule, il faut aussi restaurer la base).
+- Cron de `scripts/reconcile-plans.sh prod` installé dans la crontab de `deploy` (minute 17) ; test manuel et premier passage automatique (09:17 UTC) OK.
+- Formules en vente : `discovery`, `starter`. Business reste à `on_sale=False`. Connexion, synchro et vente pas encore testées en production.
+- `MIN_APP_BUILD` laissé à 15 : la 1.8.0 est sur le Play Store, mais l'App Store propose encore la 1.7.1. Le réglage vaut pour les deux plateformes et bloquerait les iPhone.
+
+### 2026-12-13 — recette : l'app Android 1.8.0 (16) ne contient pas Business
+
+- Recette avec la 1.8.0 du Play Store (compte gratuit) : connexion, caisse, ventes et stock OK, aucune erreur serveur. Mais aucun appareil enregistré et ventes en `attribution_status = legacy`.
+- Cause : l'AAB 1.8.0 (16) contient l'ancien binaire Dart du 30 novembre (1.7.1). Gradle avait gardé un ancien `libapp.so` dans ses sorties intermédiaires. L'archive iOS de la 1.8.0 contient bien Business. Le backend n'est pas en cause.
+- Cette version fonctionne avec le backend actuel (session historique), sans les nouveautés. Correctif : 1.8.1 (17), construite depuis des caches vides ; `make build-aab` refuse désormais un artefact dont le code Dart n'est pas celui qui vient d'être compilé (`tool/check_dart_binary.py` de `pos-mobile-app`).
+- Les seuils passent de 16 à 17 : avec 16, les Android en 1.8.0 ne seraient jamais obligés de se mettre à jour. Le réglage vaut aussi pour iOS : la 17 doit être publiée sur les deux stores.
+
 ### À faire
 
-- [ ] Au déploiement de la formule Business en production : installer la ligne cron de `scripts/reconcile-plans.sh prod` dans la crontab de `deploy` (runbook, « Réconciliation horaire des formules »).
-- [ ] Avant le déploiement de la formule Business en production : générer `PIN_PEPPER` dans `.env` et le sauvegarder hors du serveur et de B2 (runbook, « Poivre des PIN »).
+- [x] Au déploiement de la formule Business en production : installer la ligne cron de `scripts/reconcile-plans.sh prod` dans la crontab de `deploy` (runbook, « Réconciliation horaire des formules »).
+- [x] Avant le déploiement de la formule Business en production : générer `PIN_PEPPER` dans `.env` et le sauvegarder hors du serveur et de B2 (runbook, « Poivre des PIN »).
 - [ ] Remplacer l'application key B2 (affichée en clair pendant la configuration de rclone) et supprimer l'ancienne — procédure « Remplacer la clé B2 » du runbook.
 - [ ] Autoriser l'IP du VPS dans Brevo (premier envoi refusé en 401).
 - [x] Renseigner `ANDROID_CERT_SHA256_FINGERPRINTS` (une première valeur sans guillemets a fait planter l'API au redémarrage : 502 jusqu'à correction).
-- [ ] Publier la 1.7.1 (15) sur le Play Store et l'App Store, puis `MIN_APP_BUILD=15`.
+- [x] Publier la 1.7.1 (15) sur le Play Store et l'App Store, puis `MIN_APP_BUILD=15`.
+- [ ] Publier la 1.8.1 (17) sur le Play Store et l'App Store.
+- [ ] Recette en production avec la 1.8.1 (connexion avec appareil, refresh, vente), et recette Business sur le staging (employé, PIN, vente, activité).
+- [ ] Quand la 1.8.1 (17) est disponible sur les deux stores et les recettes réussies : `MEMBERS_MIN_APP_BUILD=17`, puis PR `on_sale=True` pour Business.
+- [ ] Quelques jours après, une fois les commerçants à jour : `MIN_APP_BUILD=17`.
+- [ ] App : sur iPhone, le bouton « Mettre à jour » du blocage ouvre le Play Store au lieu de l'App Store (`update_required_gate.dart`).
 - [x] Vérifier la première sauvegarde du cron dans `backup.log` (OK le 2026-12-01 et le 2026-12-02).
 
 ### Tests de restauration
