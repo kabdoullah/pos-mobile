@@ -5,6 +5,7 @@ l'admin, doublons, expiration, renouvellement, restrictions par formule et
 isolation entre boutiques.
 """
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -15,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.subscriptions.plans import PLANS, Feature, Plan, add_one_month
+from app.modules.subscriptions.plans import PLANS, Plan, add_one_month
 from tests.test_cash_register import _CASH_URL, _http_open, _movement_payload, _post_movement
 from tests.test_images import _png
 from tests.test_returns import _push_sale, _return_payload, _sale_payload, _setup
@@ -140,6 +141,7 @@ async def test_plans_expose_prices_and_configured_wave_number(
     assert [(p["plan"], p["price_fcfa"]) for p in body["plans"]] == [
         ("discovery", 0),
         ("starter", 2000),
+        ("business", 4000),
     ]
     assert "returns" in body["plans"][1]["features"]
     assert body["payment"] == {
@@ -158,7 +160,7 @@ async def test_starter_highlights_announce_only_existing_features(
     body = (await client.get(f"{_URL}/plans", headers=headers)).json()
     starter = body["plans"][1]
 
-    assert [p["price_fcfa"] for p in body["plans"]] == [0, 2000]
+    assert [p["price_fcfa"] for p in body["plans"]] == [0, 2000, 4000]
     assert starter["highlights"] == [
         "Tout Découverte",
         "Historique illimité",
@@ -169,20 +171,47 @@ async def test_starter_highlights_announce_only_existing_features(
     assert {"expenses", "sales_reports"} <= set(starter["features"])
 
 
-def test_business_plan_is_kept_but_not_on_sale() -> None:
-    """Définition, prix et droits Business conservés pour les périodes déjà payées."""
-    business = PLANS[Plan.business]
+async def test_business_highlights_announce_only_existing_features(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Rapports avancés et assistance prioritaire : dans les droits, pas annoncés."""
+    _, _, headers = await _merchant(db_session, "sub-business-highlights@test.com")
 
-    assert not business.on_sale
-    assert business.price_fcfa == 4000
-    assert {Feature.employees, Feature.unlimited_history} <= business.features
-    assert PLANS[Plan.discovery].on_sale
-    assert PLANS[Plan.starter].on_sale
+    body = (await client.get(f"{_URL}/plans", headers=headers)).json()
+    business = body["plans"][2]
+
+    assert business["highlights"] == [
+        "Tout Starter",
+        "Gestion des employés",
+        "Rôles et permissions",
+        "Suivi des activités par employé",
+    ]
+    assert {"employees", "roles", "employee_activity"} <= set(business["features"])
+    assert {"advanced_reports", "priority_support"} <= set(business["features"])
 
 
-async def test_business_request_is_refused(client: AsyncClient, db_session: AsyncSession) -> None:
+async def test_business_request_is_accepted(client: AsyncClient, db_session: AsyncSession) -> None:
+    _, _, headers = await _merchant(db_session, "sub-business-on@test.com")
+    await _configure_wave(db_session)
+
+    response = await _submit(client, headers, plan="business", amount=4000)
+
+    assert response.status_code == 201
+    latest = (await _me(client, headers))["latest_request"]
+    assert latest["plan"] == "business"
+    assert latest["status"] == "pending"
+
+
+async def test_plan_off_sale_is_hidden_and_refused(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`on_sale=False` reste utilisable pour retirer une formule de la vente."""
+    monkeypatch.setitem(PLANS, Plan.business, replace(PLANS[Plan.business], on_sale=False))
     _, _, headers = await _merchant(db_session, "sub-business-off@test.com")
     await _configure_wave(db_session)
+
+    plans = (await client.get(f"{_URL}/plans", headers=headers)).json()["plans"]
+    assert [p["plan"] for p in plans] == ["discovery", "starter"]
 
     response = await _submit(client, headers, plan="business", amount=4000)
 
@@ -460,10 +489,10 @@ async def test_early_renewal_starts_after_current_period(
     assert datetime.fromisoformat(me["paid_until"]) == add_one_month(current_end)
 
 
-async def test_pending_business_request_can_still_be_approved(
+async def test_pending_business_request_can_be_approved(
     admin_client: _Admin, db_session: AsyncSession
 ) -> None:
-    """Business n'est plus en vente, mais une demande déjà soumise reste validable."""
+    """Passage de Starter à Business par validation d'une demande."""
     client, admin_headers = admin_client
     _, store_id, headers = await _merchant(db_session, "sub-upgrade@test.com")
     await _configure_wave(db_session)

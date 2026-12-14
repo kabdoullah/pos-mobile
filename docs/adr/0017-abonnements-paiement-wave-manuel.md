@@ -72,3 +72,9 @@ Rejetée : le client est modifiable. L'app filtre pour l'ergonomie, le serveur d
 - Déclencheurs : connexion, refresh d'appareil, `/auth/operator`, `/auth/activate`, toute requête `/sync/*` (avant le classement des opérations), gestion des membres, validation d'un paiement par l'admin ; et une tâche horaire (`python -m app.jobs.reconcile_plans`, cron du compte `deploy`, ADR-0018) pour les boutiques sans activité.
 - Verrou de la ligne `stores` après une lecture rapide sans verrou : deux réconciliations concurrentes n'écrivent qu'une fois, et les requêtes sans changement ne prennent aucun verrou.
 - `SubscriptionService.allows` et `feature_ended_at` complètent `require` ; `allows` passe par `require`, donc par les mêmes règles (et le même neutralisant de test).
+
+## Amendement — 13 décembre 2026 (Business remis en vente)
+
+- Les employés, les rôles et le suivi par employé existent (ADR-0019 à 0021) : `PlanSpec.on_sale` repasse à vrai pour Business.
+- Les rapports avancés et l'assistance prioritaire restent dans ses droits (`Feature.advanced_reports`, `Feature.priority_support`) mais ne figurent plus dans ses points forts (`highlights`) tant qu'ils n'existent pas, comme pour le Starter.
+- À déployer en production seulement quand l'app 1.8.1 (17) est disponible sur les deux stores et que `MEMBERS_MIN_APP_BUILD=17` est réglé (runbook, « Lancement de Business en production »).
