@@ -187,6 +187,28 @@ def create_step_up_token(
     )
 
 
+def create_first_pin_token(user_id: UUID, device_id: UUID, member_id: UUID) -> str:
+    """Autorisation de créer le premier PIN (24 h), donnée à la connexion (ADR-0022).
+
+    Son type propre la fait refuser partout ailleurs que par
+    POST /members/me/pin/initialize : ni jeton d'accès, ni step-up.
+    """
+    now = datetime.now(UTC)
+    payload: dict[str, Any] = {
+        "sub": str(user_id),
+        "iat": now.timestamp(),
+        "exp": now + timedelta(hours=settings.first_pin_token_expire_hours),
+        "type": "first_pin",
+        "dev": str(device_id),
+        "mid": str(member_id),
+    }
+    return jwt.encode(
+        payload,
+        settings.jwt_secret_key.get_secret_value(),
+        algorithm=settings.jwt_algorithm,
+    )
+
+
 def session_revoked(iat: object, password_changed_at: datetime | None) -> bool:
     """Vrai si un jeton commerçant est antérieur au dernier changement de mot de passe.
 

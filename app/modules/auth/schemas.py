@@ -67,6 +67,10 @@ class TokenResponse(BaseModel):
     device_refresh: str | None = None
     # Membre de l'appareil : son propriétaire (ADR-0019).
     member_id: UUID | None = None
+    # Connexion par mot de passe d'un propriétaire sans PIN (ADR-0022) :
+    # autorise seulement POST /members/me/pin/initialize (X-First-Pin-Token),
+    # 24 h. À garder dans le stockage sécurisé, à effacer une fois le PIN créé.
+    first_pin_token: str | None = None
     # Renouvellement d'une session d'opérateur (`operator_token` envoyé à
     # /auth/device/refresh, ADR-0020) : nouveau jeton d'opérateur, ou motif de
     # fin (`invalid`, `expired`, `member_disabled`, `credential_changed`) :

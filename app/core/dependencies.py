@@ -53,6 +53,7 @@ async def get_current_user_id(
     ).one_or_none()
     if row is None or session_revoked(getattr(request.state, "token_iat", None), row[0]):
         raise UnauthorizedError("Session expired")
+    request.state.password_changed_at = row[0]
 
     # Jeton de session d'opérateur : refusé au-delà de 12 h depuis le PIN (TD-8).
     operator_at = getattr(request.state, "operator_session_at", None)
@@ -221,6 +222,42 @@ async def require_step_up(
         raise StepUpRequiredError
 
 
+def first_pin_valid(request: Request, user_id: UUID, token: str | None) -> bool:
+    """Vrai si `token` autorise le premier PIN pour cette requête (ADR-0022).
+
+    Même compte, même appareil et même membre que le jeton d'accès, et émis
+    après le dernier changement de mot de passe.
+    """
+    payload = decode_token(token) if token else None
+    if payload is None or payload.get("type") != "first_pin" or payload.get("sub") != str(user_id):
+        return False
+    device_id = getattr(request.state, "device_id", None)
+    member_id = getattr(request.state, "member_id", None)
+    return (
+        device_id is not None
+        and member_id is not None
+        and payload.get("dev") == str(device_id)
+        and payload.get("mid") == str(member_id)
+        and not session_revoked(
+            payload.get("iat"), getattr(request.state, "password_changed_at", None)
+        )
+    )
+
+
+async def require_first_pin_proof(
+    request: Request,
+    user_id: Annotated[UUID, Depends(get_current_user_id)],
+    x_first_pin_token: Annotated[str | None, Header()] = None,
+    x_step_up_token: Annotated[str | None, Header()] = None,
+) -> None:
+    """Premier PIN seulement : autorisation de la connexion (24 h) ou step-up (ADR-0022)."""
+    if not (
+        first_pin_valid(request, user_id, x_first_pin_token)
+        or step_up_valid(request, user_id, x_step_up_token)
+    ):
+        raise StepUpRequiredError
+
+
 class RequirePermission:
     """Dépendance : la route exige `permission` pour le rôle du membre (ADR-0021).
 
@@ -255,3 +292,4 @@ CurrentDeviceId = Annotated[UUID | None, Depends(get_current_device_id)]
 CurrentMemberId = Annotated[UUID, Depends(get_current_member_id)]
 CurrentActor = Annotated[Actor, Depends(get_current_actor)]
 StepUp = Annotated[None, Depends(require_step_up)]
+FirstPinProof = Annotated[None, Depends(require_first_pin_proof)]

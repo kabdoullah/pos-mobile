@@ -246,6 +246,7 @@ Le login avec `device` (et `/auth/device/refresh`) renvoie maintenant `member_id
 
 - `422 PIN_TOO_WEAK` (`details.reason`) : faire choisir un autre PIN. `409 PIN_ALREADY_SET` : déjà fait (depuis un autre appareil) → passer à la saisie du PIN (§ 3).
 - Interruption ou échec : l'ancien PIN reste valable, reproposer plus tard.
+- **Sans redemander le mot de passe** (ADR-0022) : si la réponse de `POST /auth/login` contient `first_pin_token`, le garder dans le stockage sécurisé et l'envoyer dans `X-First-Pin-Token` à la place de `X-Step-Up-Token` (24 h, cette route seulement). L'effacer une fois le PIN créé, à la déconnexion, et sur `403 STEP_UP_REQUIRED` (redemander alors le mot de passe).
 
 ### 3. Ouvrir une session par PIN
 

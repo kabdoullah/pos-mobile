@@ -26,6 +26,8 @@ class StoreContextMiddleware(BaseHTTPMiddleware):
         # Date d'émission du jeton, comparée à users.password_changed_at par
         # get_current_user_id (None pour un jeton antérieur à la phase 1).
         request.state.token_iat = None
+        # users.password_changed_at, posé par get_current_user_id.
+        request.state.password_changed_at = None
         # Appareil enregistré (claim `dev`, ADR-0019) : contrôlé par get_current_user_id.
         request.state.device_id = None
         # Membre (claim `mid`) et session d'opérateur (claim `osat`, ADR-0020).
