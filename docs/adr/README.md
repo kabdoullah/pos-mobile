@@ -37,6 +37,7 @@ Pourquoi écrire des ADRs :
 | [0019](0019-membres-appareils-operateurs.md) | Membres, appareils et opérateurs (Ma Caisse Business) | Accepté | 2026-12-04 |
 | [0020](0020-pin-des-membres.md) | PIN des membres et sessions d'opérateur (Ma Caisse Business) | Accepté | 2026-12-04 |
 | [0021](0021-roles-et-permissions.md) | Rôles et permissions des membres (Ma Caisse Business) | Accepté | 2026-12-05 |
+| [0022](0022-premier-pin-sans-ressaisie.md) | Premier PIN sans ressaisie du mot de passe | Accepté | 2026-12-27 |
 
 ## Comment écrire un nouvel ADR
 

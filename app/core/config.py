@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     device_refresh_grace_seconds: int = 120
     device_inactivity_days: int = 60
     step_up_token_expire_minutes: int = 5
+    # Autorisation de créer le premier PIN, donnée à la connexion (ADR-0022).
+    first_pin_token_expire_hours: int = 24
     # Fin de l'ancien refresh JWT (DM-14) : 60 jours après la publication de
     # l'app qui enregistre les appareils. Vide = pas de fin (transition en cours).
     legacy_refresh_until: datetime | None = None
