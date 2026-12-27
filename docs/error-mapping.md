@@ -63,7 +63,7 @@ Map these `code` + `detail` combinations to French UI messages on the frontend.
 | Error | Code | Field | Notes |
 |-------|------|-------|-------|
 | `Invalid password.` | `FORBIDDEN` | — | 403. Wrong password (403, not 401: no token refresh) |
-| — | `STEP_UP_REQUIRED` | — | 403. `X-Step-Up-Token` missing, expired, or from another account/device |
+| — | `STEP_UP_REQUIRED` | — | 403. `X-Step-Up-Token` missing, expired, or from another account/device. `POST /members/me/pin/initialize`: same code when neither it nor `X-First-Pin-Token` is valid → drop the stored token, ask for the password |
 
 #### Reset Password (`POST /api/v1/auth/reset-password`)
 

@@ -6,6 +6,8 @@ Accepté — 4 décembre 2026. Complète ADR-0019 (phase 4). Remplace la règle 
 
 Conception : `docs/architecture/business-employee-security-design.md`, §6 (décisions DM-1 à DM-6, TD-1, TD-2, TD-8, TD-10, A4).
 
+Point 6 complété par [ADR-0022](0022-premier-pin-sans-ressaisie.md) : autorisation donnée à la connexion pour le premier PIN.
+
 ## Contexte
 
 Sur un appareil partagé, chaque personne doit s'identifier. Le PIN actuel est unique par appareil, à 4 chiffres, vérifié seulement en local : il ne permet ni de bloquer durablement la force brute, ni de réinitialiser à distance, ni d'émettre un jeton lié à une personne.

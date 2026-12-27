@@ -14,6 +14,7 @@ from app.core.dependencies import (
     CurrentMemberId,
     CurrentStoreId,
     CurrentUserId,
+    FirstPinProof,
     StepUp,
     permission,
     step_up_valid,
@@ -50,10 +51,12 @@ async def initialize_owner_pin(
     store_id: CurrentStoreId,
     device_id: CurrentDeviceId,
     member_id: CurrentMemberId,
-    _step_up: StepUp,
+    _proof: FirstPinProof,
 ) -> schemas.OperatorTokenResponse:
-    """Propriétaire, X-Step-Up-Token : définit le premier PIN à 6 chiffres (une seule fois).
+    """Propriétaire : définit le premier PIN à 6 chiffres (une seule fois).
 
+    X-First-Pin-Token (`first_pin_token` de la connexion, 24 h, ADR-0022) ou
+    X-Step-Up-Token ; 403 STEP_UP_REQUIRED sans l'un des deux.
     409 PIN_ALREADY_SET si un PIN existe, 422 PIN_TOO_WEAK, 403 PERMISSION_DENIED (employé).
     """
     return await PinService(db).initialize_owner_pin(

@@ -26,6 +26,7 @@ from app.core.security import (
     PASSWORD_AUTH_LEVEL,
     access_token_lifetime,
     create_access_token,
+    create_first_pin_token,
     create_refresh_token,
     create_step_up_token,
     decode_expired_access_token,
@@ -211,7 +212,9 @@ class AuthService:
             # Formule réconciliée à chaque connexion (§9.8, TD-3).
             await MemberService(self.db).reconcile_plan(store_id)
         if payload.device is not None:
-            return await self._enroll(user.id, payload.device, password=True)
+            tokens = await self._enroll(user.id, payload.device, password=True)
+            await self._allow_first_pin(user.id, tokens)
+            return tokens
 
         return schemas.TokenResponse(
             access_token=create_access_token(user.id, store_id),
@@ -297,6 +300,19 @@ class AuthService:
             step_up_token=create_step_up_token(user.id, device_id, member_id),
             expires_in=settings.step_up_token_expire_minutes * 60,
         )
+
+    async def _allow_first_pin(self, user_id: UUID, tokens: schemas.TokenResponse) -> None:
+        """Propriétaire sans PIN qui vient de taper son mot de passe (ADR-0022).
+
+        L'inscription peut durer ou être interrompue : l'app n'a pas à
+        redemander le mot de passe pour le premier PIN.
+        """
+        if tokens.device_id is None or tokens.member_id is None:
+            return
+        if not (await PinService(self.db).profile(tokens.member_id)).pin_set:
+            tokens.first_pin_token = create_first_pin_token(
+                user_id, tokens.device_id, tokens.member_id
+            )
 
     async def _enroll(
         self, user_id: UUID, device: DeviceInfo, *, password: bool = False

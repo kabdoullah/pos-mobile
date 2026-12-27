@@ -118,7 +118,7 @@ Liste non exhaustive des endpoints principaux. Voir Swagger pour les schémas co
 
 ```
 POST   /api/v1/auth/register             Créer un compte
-POST   /api/v1/auth/login                Obtenir un JWT
+POST   /api/v1/auth/login                Obtenir un JWT (et first_pin_token, 24 h, si le propriétaire n'a pas de PIN, ADR-0022)
 POST   /api/v1/auth/refresh              Renouveler un JWT (refresh historique, jusqu'à LEGACY_REFRESH_UNTIL)
 POST   /api/v1/auth/device/refresh       Renouveler le jeton d'un appareil enregistré (secret rotatif)
 POST   /api/v1/auth/step-up              Mot de passe → jeton X-Step-Up-Token (5 min)
@@ -143,7 +143,7 @@ POST   /api/v1/devices/me/unenroll       Retirer l'appareil appelant (409 si cai
 
 ```
 GET    /api/v1/members/me                     Mon profil de membre (pin_set, credential_version, permissions)
-POST   /api/v1/members/me/pin/initialize      Premier PIN du propriétaire (X-Step-Up-Token, une fois)
+POST   /api/v1/members/me/pin/initialize      Premier PIN du propriétaire (X-First-Pin-Token ou X-Step-Up-Token, une fois)
 PUT    /api/v1/members/me/pin                 Changer mon PIN (PIN actuel, ou X-Step-Up-Token pour le propriétaire)
 POST   /api/v1/members/{id}/pin/reset         Code d'activation pour un employé (propriétaire + X-Step-Up-Token)
 ```
