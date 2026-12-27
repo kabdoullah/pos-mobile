@@ -46,3 +46,6 @@ class StockMovementResponse(BaseModel):
     created_by: UUID | None
     note: str | None
     created_at: datetime
+    # Stock saisi à la création du produit : premier mouvement `catalog_update`.
+    # Calculé à la lecture (rien en base) ; ignoré par les anciennes apps.
+    is_initial: bool = False

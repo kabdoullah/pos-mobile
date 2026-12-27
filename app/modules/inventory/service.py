@@ -193,10 +193,15 @@ class InventoryService:
         rows, has_more = await self.repo.list_movements(
             store_id=store_id, product_id=product_id, cursor=cursor, limit=limit
         )
-        items = [StockMovementResponse.model_validate(m) for m in rows]
+        items = [
+            StockMovementResponse.model_validate(movement).model_copy(
+                update={"is_initial": is_initial}
+            )
+            for movement, is_initial in rows
+        ]
         next_cursor: str | None = None
         if has_more and rows:
-            last = rows[-1]
+            last, _ = rows[-1]
             next_cursor = encode_cursor(
                 {"id": str(last.id), "created_at": last.created_at.isoformat()}
             )

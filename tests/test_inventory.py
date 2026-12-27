@@ -1,5 +1,6 @@
 """Tests d'intégration du module inventory."""
 
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -269,3 +270,162 @@ async def test_user_a_list_does_not_include_user_b_movements(
     assert response.status_code == 200
     product_ids = {item["product_id"] for item in response.json()["items"]}
     assert product_ids == {str(product_a.id)}
+
+
+# ---------------------------------------------------------------------------
+# is_initial : stock de départ d'un produit (UX-05)
+# ---------------------------------------------------------------------------
+
+
+async def _movements(
+    client: AsyncClient, headers: dict[str, str], product_id: str, query: str = ""
+) -> list[dict[str, object]]:
+    response = await client.get(
+        f"/api/v1/inventory/movements?product_id={product_id}{query}", headers=headers
+    )
+    assert response.status_code == 200
+    items: list[dict[str, object]] = response.json()["items"]
+    return items
+
+
+async def _create_via_api(
+    client: AsyncClient, db: AsyncSession, headers: dict[str, str], stock: int | None
+) -> str:
+    response = await client.post(
+        "/api/v1/products",
+        json={"name": "Huile 1L", "selling_price": "1500", "current_stock": stock},
+        headers=headers,
+    )
+    assert response.status_code == 201
+    # Une transaction par requête, comme en production : created_at distincts.
+    await db.commit()
+    return str(response.json()["id"])
+
+
+async def _set_stock(
+    client: AsyncClient, db: AsyncSession, headers: dict[str, str], product_id: str, stock: int
+) -> None:
+    response = await client.patch(
+        f"/api/v1/products/{product_id}", json={"current_stock": stock}, headers=headers
+    )
+    assert response.status_code == 200
+    await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_initial_stock_is_flagged_then_updates_are_not(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Créé avec 24 puis passé à 30 -> seul le premier mouvement est un stock de départ."""
+    user = await _create_user(db_session, "initial-24@test.com")
+    store = await _create_store(db_session, user.id)
+    await db_session.commit()
+    headers = _headers(user.id, store.id)
+
+    product_id = await _create_via_api(client, db_session, headers, 24)
+    await _set_stock(client, db_session, headers, product_id, 30)
+
+    items = await _movements(client, headers, product_id)
+    assert [(m["quantity_delta"], m["reason"], m["is_initial"]) for m in items] == [
+        (6, "catalog_update", False),
+        (24, "catalog_update", True),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_stock_raised_from_zero_is_not_initial(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Créé à 0 puis passé à 24 : la modification n'est pas un stock de départ."""
+    user = await _create_user(db_session, "initial-zero@test.com")
+    store = await _create_store(db_session, user.id)
+    await db_session.commit()
+    headers = _headers(user.id, store.id)
+
+    product_id = await _create_via_api(client, db_session, headers, 0)
+    await _set_stock(client, db_session, headers, product_id, 24)
+
+    items = await _movements(client, headers, product_id)
+    assert [(m["quantity_delta"], m["is_initial"]) for m in items] == [(24, False), (0, True)]
+
+
+@pytest.mark.asyncio
+async def test_manual_adjustment_is_never_initial(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Premier mouvement manuel : garde son motif, dans la réponse comme dans la liste."""
+    user = await _create_user(db_session, "initial-manual@test.com")
+    store = await _create_store(db_session, user.id)
+    product = await _create_product(db_session, store.id, current_stock=None)
+    await db_session.commit()
+    headers = _headers(user.id, store.id)
+
+    created = await client.post(
+        "/api/v1/inventory/movements",
+        json={"product_id": str(product.id), "quantity_delta": 10},
+        headers=headers,
+    )
+    assert created.json()["is_initial"] is False
+    items = await _movements(client, headers, str(product.id))
+    assert [m["is_initial"] for m in items] == [False]
+
+
+@pytest.mark.asyncio
+async def test_initial_stock_from_sync_and_later_push(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Produit créé hors ligne puis synchronisé : même règle que la création en ligne."""
+    user = await _create_user(db_session, "initial-sync@test.com")
+    store = await _create_store(db_session, user.id)
+    await db_session.commit()
+    headers = _headers(user.id, store.id)
+    product_id = str(uuid4())
+
+    # Le second envoi est plus récent que le serveur : pas de conflit.
+    now = datetime.now(UTC)
+    for stock, updated_at in ((24, now), (12, now + timedelta(minutes=1))):
+        response = await client.put(
+            "/api/v1/sync/products",
+            json={
+                "id": product_id,
+                "name": "Savon",
+                "barcode": None,
+                "selling_price": "500",
+                "current_stock": stock,
+                "min_stock": 0,
+                "client_updated_at": updated_at.isoformat(),
+                "deleted": False,
+            },
+            headers=headers,
+        )
+        assert response.status_code in (200, 201), response.text
+        await db_session.commit()
+
+    items = await _movements(client, headers, product_id)
+    assert [(m["quantity_delta"], m["is_initial"]) for m in items] == [(-12, False), (24, True)]
+
+
+@pytest.mark.asyncio
+async def test_initial_flag_does_not_depend_on_page_or_other_products(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Le mouvement plus ancien compte même s'il est sur la page suivante ; un
+    autre produit ou une autre boutique ne change rien."""
+    user = await _create_user(db_session, "initial-page@test.com")
+    other = await _create_user(db_session, "initial-other@test.com")
+    store = await _create_store(db_session, user.id)
+    other_store = await _create_store(db_session, other.id, "Autre")
+    await db_session.commit()
+    headers = _headers(user.id, store.id)
+
+    await _create_via_api(client, db_session, _headers(other.id, other_store.id), 5)
+    first = await _create_via_api(client, db_session, headers, 0)
+    await _set_stock(client, db_session, headers, first, 24)
+    second = await _create_via_api(client, db_session, headers, 8)
+
+    page = await _movements(client, headers, first, "&limit=1")
+    assert [(m["quantity_delta"], m["is_initial"]) for m in page] == [(24, False)]
+    assert [m["is_initial"] for m in await _movements(client, headers, second)] == [True]
+
+    everything = await client.get("/api/v1/inventory/movements", headers=headers)
+    assert [m["is_initial"] for m in everything.json()["items"]] == [True, False, True]
