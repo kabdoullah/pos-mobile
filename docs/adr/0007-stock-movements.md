@@ -53,6 +53,12 @@ Le trigger sur `stock_movements` sert **uniquement à l'immuabilité** du ledger
 
 Un produit créé avec `current_stock: 50` produit une ligne `stock_movements` (`reason=catalog_update`, delta=50), au même titre qu'un PATCH — cohérent avec l'exigence de traçabilité totale du fondateur, sans quoi le ledger ne pourrait jamais expliquer la présence de ce stock initial.
 
+**Complément du 27 décembre 2026 : `is_initial`.** L'app affichait ce premier mouvement « Modification du produit ». `GET /inventory/movements` renvoie maintenant `is_initial` : vrai pour un `catalog_update` dont la quantité égale le stock obtenu, sans aucun mouvement plus ancien du même produit. L'app l'affiche « Stock de départ ».
+
+- Calculé à la lecture : pas de migration, l'historique existant en profite, les anciennes apps ignorent le champ.
+- Un nouveau motif en base a été écarté : les apps publiées ne le connaissent pas et le ledger est immuable.
+- Un produit créé **sans** stock, puis renseigné plus tard, a aussi son premier stock marqué `is_initial`.
+
 ## Alternatives considérées
 
 ### Trigger PL/pgSQL pour l'arithmétique (comme `generate_receipt_number`)
