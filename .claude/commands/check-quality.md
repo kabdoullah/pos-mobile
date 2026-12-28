@@ -1,43 +1,23 @@
 ---
-description: Lance toutes les vérifications de qualité avant un commit
+description: Vérifie le diff du backend avant un commit et signale les contrôles manquants.
+disable-model-invocation: true
 ---
 
 # /check-quality
 
-Lance la suite complète de vérifications avant de committer. À utiliser systématiquement avant un `git commit`.
+Depuis la racine de `pos-mobile`, examiner `git status --short`, `git diff` et
+`git diff --cached`. Distinguer les changements de la tâche des modifications préexistantes.
 
-## Étapes
-
-### Backend (si des fichiers de `backend/` ont été modifiés)
-
-1. `cd backend && make format` — formate le code
-2. `cd backend && make lint` — vérifie sans modifier (échoue si problème)
-3. `cd backend && make type-check` — mypy strict
-4. `cd backend && make test` — tests pytest
-5. Si une migration a été ajoutée : tester `alembic upgrade head` puis `alembic downgrade -1`
-
-### Mobile (si des fichiers de `mobile/` ont été modifiés)
-
-1. `cd mobile && make format` — formate
-2. `cd mobile && make analyze` — vérifie statiquement
-3. `cd mobile && make test` — tests
-
-## En cas d'échec
-
-- Si `format` modifie des fichiers : c'est OK, c'est ce qu'on veut. Re-staged les fichiers.
-- Si `lint` ou `analyze` échoue : corriger les warnings/erreurs avant de commit.
-- Si `type-check` échoue : ajouter les annotations manquantes ou corriger.
-- Si un test échoue : ne PAS commit, corriger le test ou le code d'abord.
-
-## Si tout passe
-
-Confirmer à l'utilisateur que tout est vert et proposer le message de commit en suivant Conventional Commits :
-
-```
-type(scope): short description
-
-Optional longer body.
-```
-
-Types courants : `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `perf`.
-Scopes courants : `backend`, `mobile`, `auth`, `catalog`, `sales`, `sync`, `infra`, `docs`.
+1. Pour le code Python, exécuter `make format` puis `make lint` et `make type-check`.
+   Le formatage porte sur tout le dépôt. Si des modifications étrangères risquent d’être
+   réécrites, limiter Ruff aux fichiers de la tâche et signaler cette restriction.
+2. Pour les hooks ou leurs réglages, exécuter `python3 .claude/tests/test_hooks.py`.
+3. Avant tout pytest, vérifier sans afficher de secret que la cible effective de
+   `DATABASE_URL` est locale et que `pos_test` peut être recréée. La fixture de
+   `tests/conftest.py` la supprime même pour un seul test. Si la cible est incertaine,
+   sauter les tests concernés et le signaler. Pour le backend, lancer `make test`.
+4. Pour une migration, appliquer la procédure de `.claude/rules/migrations-safety.md`
+   sur une base jetable distincte. Ne jamais rétrograder une base partagée.
+5. Relire le diff, lancer `git diff --check` et `git diff --cached --check`. Distinguer
+   succès, échecs et contrôles omis. Proposer un message Conventional Commits si tout passe.
+   Ne pas modifier l’index ni créer de commit avec cette commande.

@@ -1,22 +1,16 @@
 ---
-description: Crée un nouvel Architecture Decision Record numéroté
+description: Rédige un ADR numéroté au statut Proposé et actualise son index.
+argument-hint: "[titre et contexte de la décision]"
 ---
 
 # /new-adr
 
-Crée un nouvel ADR dans `docs/adr/` en suivant le template existant.
-
-## Étapes
-
-1. Lister les ADRs existants : `ls docs/adr/0*.md`
-2. Identifier le prochain numéro disponible (incrémental, padding sur 4 chiffres)
-3. Demander à l'utilisateur :
-   - Le titre court de la décision (en kebab-case pour le nom de fichier)
-   - Le contexte (problème à résoudre)
-   - La décision prise
-4. Copier le template `docs/adr/_template.md` vers `docs/adr/<numéro>-<titre>.md`
-5. Pré-remplir avec les infos données par l'utilisateur, en gardant les sections "Alternatives considérées", "Conséquences" et "Critères qui justifieraient de revisiter" vides pour que l'utilisateur les complète
-6. Mettre à jour la table dans `docs/adr/README.md` avec la nouvelle entrée
-7. Indiquer le chemin du fichier créé pour que l'utilisateur puisse le compléter
-
-Le statut initial est "Proposé" — l'utilisateur le passera à "Accepté" quand la décision sera finalisée.
+1. Lire les ADR 0001 à 0006 dans l’ordre, puis ceux du domaine. Partir de
+   `$ARGUMENTS` et demander uniquement le contexte ou la décision qui manque.
+2. Lister les fichiers numérotés de `docs/adr/`. Prendre le plus grand numéro
+   existant plus un, sur quatre chiffres. Vérifier aussi les entrées de l’index.
+3. Utiliser `docs/adr/_template.md` pour créer `docs/adr/NNNN-titre-court.md` en
+   kebab-case sans écraser de fichier. Inscrire le statut **Proposé** et la date.
+   Conserver les sections du modèle et signaler les points restant à établir.
+4. Ajouter la ligne correspondante dans `docs/adr/README.md`, vérifier le lien et
+   mentionner tout ADR remplacé. Laisser la décision d’acceptation à l’utilisateur.

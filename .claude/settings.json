@@ -1,23 +1,37 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Read(./.env.staging)",
+      "Read(./.env.production)"
+    ]
+  },
   "hooks": {
     "PostToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit",
+        "matcher": "^(Edit|Write|MultiEdit)$",
         "hooks": [
           {
             "type": "command",
-            "command": ".claude/hooks/auto-format.sh \"$CLAUDE_FILE_PATHS\""          }
+            "command": "python3",
+            "args": ["-I", "-S", "${CLAUDE_PROJECT_DIR}/.claude/hooks/auto_format.py"],
+            "timeout": 15
+          }
         ]
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "^Bash$",
         "hooks": [
           {
             "type": "command",
-            "command": ".claude/hooks/block-dangerous-commands.sh \"$CLAUDE_TOOL_INPUT\""
+            "command": "python3",
+            "args": ["-I", "-S", "${CLAUDE_PROJECT_DIR}/.claude/hooks/check_command.py"],
+            "timeout": 5,
+            "onFailure": "block"
           }
         ]
       }

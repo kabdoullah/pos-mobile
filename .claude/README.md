@@ -1,105 +1,68 @@
-# Configuration Claude Code
+# Claude Code pour le backend Ma Caisse
 
-Ce dossier configure [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) pour ce projet. Tout est versionné dans Git pour que la config soit partagée si l'équipe grossit.
+Le fichier `CLAUDE.md` à la racine contient les consignes communes. Les règles dans
+`.claude/rules/` utilisent `paths`, avec des chemins relatifs à la racine de `pos-mobile`.
+Les règles se cumulent quand un fichier correspond à plusieurs sujets.
 
-## Structure
+| Tâche | Règles à consulter | Exemple de fichier |
+| --- | --- | --- |
+| Module FastAPI ou tests | `backend-conventions.md` | `app/modules/stores/service.py` |
+| Identité, rôles, formules | `backend-security.md` | `app/core/permissions.py` |
+| Isolation entre boutiques | `backend-tenancy.md` | `app/core/db.py` |
+| Montants, stock et caisse | `backend-sales.md` | `app/modules/sales/schemas.py` |
+| Lots, attribution et reprise | `backend-sync.md` | `app/modules/sync/service.py` |
+| Schéma et migrations | `migrations-safety.md` | `alembic/versions/0001_initial_schema.py` |
+| Déploiement et serveur | `backend-deployment.md` | `scripts/deploy-staging.sh` |
 
-```
-.claude/
-├── README.md                  Ce fichier
-├── settings.json              Hooks configurés
-├── rules/                     Règles contextuelles (path-scoped)
-│   ├── backend-conventions.md
-│   ├── mobile-conventions.md
-│   └── migrations-safety.md
-├── commands/                  Slash commands réutilisables
-│   ├── new-adr.md
-│   ├── new-migration.md
-│   ├── new-module.md
-│   └── check-quality.md
-├── hooks/                     Scripts shell exécutés automatiquement
-│   ├── auto-format.sh
-│   └── block-dangerous-commands.sh
-└── skills/                    Skills (vide pour le MVP, à utiliser plus tard)
-```
+Par exemple, une modification de `app/modules/sales/service.py` combine les conventions
+Python, les ventes et la synchronisation. Pour une intervention transversale ou une édition
+par shell, ouvrir aussi les règles utiles avant d’agir. Les consignes Flutter sont
+dans le dépôt `pos-mobile-app`.
 
-## Comment ça fonctionne
+## Commandes et audit
 
-### CLAUDE.md (à la racine du repo)
+| Commande | Usage |
+| --- | --- |
+| `/new-module` | Créer un module et ses tests, puis le raccorder à l’API |
+| `/implement-service` | Implémenter une opération et ses consommateurs |
+| `/new-migration` | Générer et vérifier une révision sur une base locale jetable |
+| `/new-adr` | Proposer une décision et mettre à jour l’index des ADR |
+| `/check-quality` | Contrôler le diff et les tests sans modifier l’index Git |
 
-Court (< 200 lignes), chargé à chaque session. Contient les règles globales et pointe vers les autres ressources via `@path`. Voir `../CLAUDE.md`.
+L’agent `architecture-auditor` examine la conformité du code et compare les options
+de conception aux ADR. Il travaille en lecture seule avec `Read`, `Grep` et `Glob`.
+Pour rédiger une décision à partir de ses conclusions, utiliser `/new-adr`.
 
-### Rules (`.claude/rules/`)
+## Hooks et permissions
 
-Fichiers Markdown avec frontmatter YAML (`globs`) qui les fait charger UNIQUEMENT quand Claude touche aux fichiers correspondants. Évite de polluer le contexte.
+Lancer Claude Code à la racine de `pos-mobile`. Les hooks dans `settings.json` utilisent
+`python3` (3.9 ou plus récent) et lisent l’événement JSON sur l’entrée standard.
 
-Exemple : `backend-conventions.md` ne se charge que quand on édite des fichiers `backend/**/*.py`.
+- Avant Bash, `hooks/check_command.py` bloque notamment les pushs forcés explicites sur
+  `main`, la suppression de volumes Compose, certains `rm` récursifs et les suppressions
+  SQL de ventes. Il demande confirmation pour un `reset --hard`, un `DROP TABLE` ou une
+  rétrogradation partielle. Un échec du hook bloque Bash. Les commandes ordinaires
+  restent soumises aux permissions de Claude Code.
+- Après édition, `hooks/auto_format.py` applique les corrections sûres de Ruff puis
+  le formatage au seul fichier Python concerné, en respectant les exclusions du projet.
+  Ruff vient de `.venv/bin` ou du `PATH`. Un échec est signalé sans annuler l’édition.
+- Les permissions personnelles restent dans `settings.local.json`, ignoré par Git.
+  Les refus de lecture des fichiers d’environnement visent les outils de fichiers.
+  Le filtre Bash est une aide contre les erreurs courantes. Il ne peut pas analyser
+  le contenu des scripts appelés ou toutes les expansions du shell.
 
-### Commands (`.claude/commands/`)
+## Contrôles pratiques
 
-Slash commands disponibles dans Claude Code. Chaque fichier `.md` devient une commande.
+Après `make install`, lancer `python3 .claude/tests/test_hooks.py -v`. Ces tests
+utilisent un répertoire temporaire, le vrai Ruff et des événements Bash simulés.
+Ils n’appellent ni PostgreSQL ni les commandes contenues dans les événements.
 
-Commandes disponibles :
+Pour vérifier le chargement des règles dans Claude Code, procéder ainsi.
 
-- `/new-adr` — Crée un nouvel ADR numéroté
-- `/new-migration` — Génère une migration Alembic en respectant les règles RLS
-- `/new-module` — Crée un nouveau module backend complet
-- `/check-quality` — Lance toutes les vérifications avant commit
+1. Depuis la racine, ouvrir une nouvelle session Claude Code et consulter `/memory`.
+2. Demander la lecture de `app/modules/sales/service.py` puis vérifier les règles chargées.
+3. Dans une autre session, lire uniquement une migration. Vérifier le chargement des
+   règles de migration et d’isolation.
 
-### Hooks (`.claude/hooks/`)
-
-Scripts shell exécutés automatiquement à des points précis du workflow Claude Code. Contrairement à CLAUDE.md (suivi à ~70%), les hooks sont **garantis à 100%**.
-
-Hooks configurés :
-
-- **PostToolUse sur Edit/Write/MultiEdit** → `auto-format.sh`
-  Formate automatiquement les fichiers Python (ruff) et Dart après édition. Garantit que tout fichier édité par Claude est conforme aux conventions du projet.
-
-- **PreToolUse sur Bash** → `block-dangerous-commands.sh`
-  Bloque les commandes destructrices (`rm -rf /`, `git push --force` sur main, `DROP DATABASE`, `DELETE FROM sales`, etc.).
-
-## Comment Claude Code utilise tout ça
-
-1. Au démarrage d'une session : lit `CLAUDE.md` à la racine
-2. Quand on lui demande quelque chose qui touche `backend/**/*.py` : charge `rules/backend-conventions.md`
-3. Quand il édite un fichier : `auto-format.sh` se déclenche en arrière-plan
-4. Quand il veut lancer une commande Bash : `block-dangerous-commands.sh` la valide d'abord
-
-## Démarrer avec Claude Code
-
-```bash
-# Installer Claude Code (Node.js 18+ requis)
-npm install -g @anthropic-ai/claude-code
-
-# Dans le dossier du projet
-cd pos-mobile
-claude
-
-# Première étape recommandée : laisser Claude analyser le projet
-> /init
-
-# Pour des tâches non triviales : toujours utiliser le plan mode
-> Shift+Tab Shift+Tab  # bascule en plan mode
-```
-
-## Plan mode
-
-Le plan mode est crucial en mode solo : il force Claude à présenter un plan avant d'exécuter, ce qui évite les corrections en chaîne.
-
-**Règle** : pour toute tâche qui implique plus que la modification triviale d'un fichier, utiliser plan mode.
-
-## Iterating sur la config
-
-Cette config évolue avec le projet. Quand quelque chose ne marche pas :
-
-- Si Claude oublie une convention : c'est probablement que CLAUDE.md est trop long ou que la rule n'a pas le bon glob
-- Si Claude fait une erreur destructrice : ajouter le pattern dans `block-dangerous-commands.sh`
-- Si Claude fait une action répétitive : créer un slash command dans `.claude/commands/`
-
-Voir https://code.claude.com/docs/en/best-practices pour les bonnes pratiques officielles.
-
-## Limitations connues
-
-- Les hooks shell ne fonctionnent pas sur Windows natif (utiliser WSL2)
-- `auto-format.sh` essaie d'utiliser `uv run ruff` puis fallback sur `ruff` direct ; nécessite que `uv` ou `ruff` soit dans le PATH
-- Les hooks Bash sont en best-effort : si `dart format` n'est pas dans le PATH, le hook ne formate pas mais ne bloque pas non plus
+Consulter la documentation Claude Code sur les [règles](https://code.claude.com/docs/en/memory),
+les [hooks](https://code.claude.com/docs/en/hooks) et les [permissions](https://code.claude.com/docs/en/permissions).

@@ -1,78 +1,40 @@
 ---
-description: Conventions et patterns spécifiques au backend FastAPI
-globs:
-  - "backend/**/*.py"
-  - "backend/pyproject.toml"
-  - "backend/Dockerfile"
+paths:
+  - "app/**/*.py"
+  - "tests/**/*.py"
+  - "scripts/**/*.py"
+  - "pyproject.toml"
+  - "Dockerfile"
 ---
 
-# Conventions backend (FastAPI / Python)
+# FastAPI et Python
 
-## Structure des modules
-
-Chaque module dans `backend/app/modules/` suit la même structure :
-
-```
-modules/<feature>/
-├── router.py        Routes FastAPI uniquement (couche HTTP)
-├── service.py       Logique métier
-├── repository.py    Accès données SQLAlchemy
-├── schemas.py       Modèles Pydantic (DTO request/response)
-├── models.py        Modèles SQLAlchemy (entités DB)
-└── exceptions.py    Exceptions métier spécifiques (optionnel)
-```
-
-**Règle critique de découplage** : un module peut importer le `service.py` et `schemas.py` d'un autre module, mais JAMAIS son `repository.py` ou ses `models.py`.
-
-## Conventions Python
-
-- Python 3.12+ uniquement, utiliser les nouveautés (`type | None` au lieu de `Optional[Type]`, `dict[str, X]` au lieu de `Dict`)
-- Type hints partout (mypy strict est activé, voir `backend/pyproject.toml`)
-- Utiliser `Annotated[X, Depends(...)]` pour les dépendances FastAPI
-- Type aliases dans `core/db.py` (`DbSession`, `TenantDbSession`) et `core/dependencies.py` (`CurrentUserId`, `CurrentStoreId`) pour réduire le boilerplate
-- Async partout : tous les endpoints, services, repositories sont `async def`
-
-## Routes FastAPI
-
-- Préfixe `/api/v1/<module>` pour toutes les routes métier
-- Toujours déclarer `response_model` et `status_code` explicitement
-- Utiliser les exceptions de `core/exceptions.py` (`NotFoundError`, `ConflictError`, etc.) — JAMAIS lever des `HTTPException` manuelles
-
-## Modèles SQLAlchemy
-
-- Hériter de `Base` défini dans `app/core/db.py`
-- UUID v4 comme PK : `mapped_column(SQLUUID(as_uuid=True), primary_key=True, default=uuid4)`
-- Toutes les tables métier ont `store_id`, `created_at`, `updated_at`
-- Les ventes sont **immuables** : pas d'UPDATE après création
-- Soft delete via `deleted_at TIMESTAMPTZ NULL` pour les produits
-- Voir `docs/data-model.md` pour les conventions complètes
-
-## Migrations Alembic
-
-- Une migration par feature, jamais une migration "init" géante
-- **Toujours tester `upgrade` ET `downgrade`** localement avant de commit
-- Les politiques RLS PostgreSQL doivent être ajoutées manuellement (Alembic ne les autodetecte pas)
-- Importer chaque nouveau module avec modèles dans `alembic/env.py`
-
-## Multi-tenancy + RLS
-
-- Voir `docs/adr/0002-multi-tenancy-rls.md`
-- Toute nouvelle table métier doit :
-  1. Avoir une colonne `store_id UUID NOT NULL`
-  2. Avoir un index sur `store_id`
-  3. Avoir une politique RLS dans la même migration
-  4. Avoir un test d'isolation (user A ne peut pas lire les données de user B)
-
-## Sécurité
-
-- Jamais de `SELECT *` avec construction de string : toujours SQLAlchemy ou paramètres bindés
-- Jamais de secret en dur : tout via `app.core.config.settings`
-- Le password est hashé via `app.core.security.hash_password` (Argon2 via `pwdlib.PasswordHash.recommended()`)
-- Pas de logs avec des données sensibles (password, JWT, PIN)
+- Partir du contrat HTTP et du test le plus proche. Suivre le parcours depuis
+  `app/main.py` et réutiliser les services et schémas Pydantic v2 existants.
+- Dans `app/modules/<module>/`, réserver `router.py` au HTTP, `service.py` au métier,
+  `repository.py` aux requêtes, `schemas.py` aux DTO Pydantic et `models.py` à SQLAlchemy.
+  Pour du nouveau code intermodule, importer uniquement les services et les schémas.
+- Typer les signatures avec `X | None` et `dict[str, X]`. Utiliser `async def` pour les
+  routes et les opérations d’E/S. Garder les calculs purs synchrones.
+- Enregistrer le routeur sous `/api/v1` dans `app/main.py`. Déclarer le statut et le
+  modèle de réponse adapté. Réutiliser les alias `Annotated` de `app/core/db.py` et
+  `app/core/dependencies.py`, notamment `CurrentUserId` et `CurrentStoreId`.
+- Lever les erreurs de `app/core/exceptions.py` et laisser le gestionnaire central les traduire en HTTP.
+  Préserver les codes, champs et statuts consommés par le mobile. Éviter `HTTPException` en direct.
+- Utiliser `Base` de `app/core/db.py`, les clés UUID v4 et les dates du modèle de référence.
+  Conserver les UUID fournis par le client pour les écritures idempotentes.
+  Utiliser SQLAlchemy ou des paramètres liés pour les valeurs utilisateur.
+- Utiliser `flush()` au besoin et laisser `get_db()` gérer la transaction normale.
+  Lors d’un refus, préserver les compteurs de sécurité et les anomalies d’attribution
+  sans valider d’écriture métier associée à l’opération refusée.
 
 ## Tests
 
-- Pytest + pytest-asyncio (mode auto activé)
-- Fixtures dans `tests/conftest.py`
-- Tests d'isolation RLS obligatoires pour toute nouvelle table tenant
-- Couverture cible 70% sur les modules métier
+Pytest et pytest-asyncio en mode auto. Avant tout pytest, vérifier sans révéler de secret
+que `DATABASE_URL` pointe en local et que `pos_test` est jetable. La fixture de session
+de `tests/conftest.py` la supprime puis la recrée, même pour un seul test.
+Commencer par les tests ciblés, puis suivre `.claude/commands/check-quality.md`.
+Pour une nouvelle route, couvrir succès, refus et validation. Vérifier la réponse JSON
+effective, notamment les montants et les codes d’erreur. Pour une table de boutique,
+tester l’isolation en lecture et en écriture. Vérifier les permissions avec
+`uv run pytest tests/test_permissions.py`. Cible de couverture métier de 70 % via `make test-cov`.

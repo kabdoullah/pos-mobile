@@ -1,37 +1,19 @@
 ---
-description: Implémente un service backend complet avec tests, suivant les conventions du projet
+description: Implémente un service FastAPI avec les tests de ses consommateurs.
+argument-hint: "[service] [opérations attendues]"
 ---
 
 # /implement-service
 
-Implémente un service backend complet avec tests, en suivant la structure modulaire du projet.
-
-## Étapes
-
-1. Demander à l'utilisateur :
-   - Le nom du service (ex: EmailService, NotificationService)
-   - L'emplacement : core/ (transverse) ou modules/<feature>/ (métier)
-   - Les opérations principales (3-5 méthodes max au MVP)
-   - Les dépendances externes (SMTP, API, etc.)
-
-2. Lire le contexte :
-   - app/core/config.py pour les settings disponibles
-   - app/core/exceptions.py pour les types d'exceptions
-   - .claude/rules/backend-conventions.md pour les conventions
-
-3. Présenter un plan détaillé avec :
-   - Les fichiers à créer
-   - Les fichiers à modifier
-   - Les dépendances Python supplémentaires (si besoin)
-   - Les tests à écrire
-
-4. Après validation :
-   - Implémenter le service avec async/await
-   - Créer les tests unitaires (mocker les dépendances externes)
-   - Mettre à jour les TODOs dans les services consommateurs
-   - Lancer make format && make lint && make test
-
-5. Rapporter à l'utilisateur :
-   - Les fichiers créés/modifiés
-   - Le résultat des tests
-   - Les TODOs restants éventuels
+1. Partir de `$ARGUMENTS`, des appels existants et des tests. Préciser les opérations,
+   leurs erreurs et les dépendances externes. Vérifier si un service peut être étendu.
+2. Lire les règles du domaine, `app/core/config.py` et `app/core/exceptions.py`.
+   Placer le métier dans `app/modules/<module>/service.py` et réserver `app/core/`
+   aux services transversaux.
+3. Présenter le plan des fichiers, des consommateurs et des tests. Justifier toute
+   nouvelle dépendance. Après validation, implémenter les E/S asynchrones, conserver
+   les calculs purs synchrones et brancher les consommateurs concernés.
+4. Tester le chemin nominal et les erreurs. Simuler les services externes et utiliser
+   les fixtures du projet pour les accès SQL. Suivre les vérifications de
+   `.claude/commands/check-quality.md`, y compris la vérification de la base avant pytest.
+5. Résumer les changements, les contrôles réalisés et les limites éventuelles.

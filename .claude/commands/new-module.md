@@ -1,50 +1,22 @@
 ---
-description: Crée un nouveau module backend FastAPI avec la structure standard
+description: Crée un module FastAPI et ses tests sous app/modules et tests.
+argument-hint: "[nom_du_module] [premier cas d’usage]"
 ---
 
 # /new-module
 
-Crée un nouveau module backend FastAPI dans `backend/app/modules/` en suivant la structure standard du projet.
-
-## Étapes
-
-1. Demander à l'utilisateur :
-   - Le nom du module (snake_case, en anglais, pluriel — ex: `invoices`, `customers`)
-   - Une description courte de ce que fait le module
-
-2. Créer la structure :
-   ```
-   backend/app/modules/<name>/
-   ├── __init__.py
-   ├── router.py
-   ├── service.py
-   ├── repository.py
-   ├── schemas.py
-   ├── models.py
-   └── exceptions.py  (optionnel, seulement si exceptions spécifiques)
-   ```
-
-3. Pré-remplir chaque fichier avec un squelette minimal cohérent avec les conventions du projet (voir `.claude/rules/backend-conventions.md` et le module `auth` comme référence) :
-   - `router.py` : `APIRouter()` avec un endpoint placeholder GET `/`
-   - `service.py` : classe `<Name>Service` qui prend `db: AsyncSession`
-   - `repository.py` : classe `<Name>Repository` qui prend `db: AsyncSession`
-   - `schemas.py` : commentaire de placeholder
-   - `models.py` : commentaire de placeholder
-
-4. Inclure le router dans `backend/app/main.py` :
-   ```python
-   from app.modules.<name>.router import router as <name>_router
-   app.include_router(<name>_router, prefix=f"{api_v1_prefix}/<name>", tags=["<name>"])
-   ```
-
-5. Importer les modèles dans `backend/alembic/env.py` :
-   ```python
-   from app.modules.<name> import models as <name>_models  # noqa: F401
-   ```
-
-6. Rappeler à l'utilisateur les prochaines étapes :
-   - Définir les modèles SQLAlchemy dans `models.py`
-   - Définir les schémas Pydantic dans `schemas.py`
-   - Implémenter le repository et le service
-   - Générer la migration : `/new-migration`
-   - Écrire les tests dans `backend/tests/test_<name>.py`
+1. Déduire de `$ARGUMENTS` le nom anglais en `snake_case` et le premier cas d’usage.
+   Vérifier que le module n’existe pas. Clarifier seulement les informations manquantes.
+2. Lire les règles de conventions, sécurité et isolation dans `.claude/rules/`.
+   Comparer à `app/modules/stores/`. Définir la route, son contrat et sa permission.
+3. Créer `app/modules/<nom>/__init__.py` et les couches nécessaires au cas d’usage
+   (`router.py`, `schemas.py`, `service.py`, `repository.py`, `models.py`).
+   Réutiliser les erreurs de `app/core/exceptions.py`. Ne pas publier de route factice.
+4. Enregistrer le routeur dans `app/main.py` sous `api_v1_prefix`. Pour une route métier
+   de boutique, injecter `TenantDbSession` et déclarer `permission(Permission.X)`.
+   Vérifier les rôles et les restrictions de formule. Si des modèles sont ajoutés,
+   les importer dans `alembic/env.py` et prévoir la migration correspondante.
+5. Écrire les tests dans `tests/test_<nom>.py` ou le dossier de tests du module.
+   Couvrir succès, validation, refus et isolation entre boutiques. Inclure
+   `tests/test_permissions.py` dans les vérifications. Suivre les précautions de
+   `/check-quality`, puis résumer les fichiers, tests et étapes restantes.
