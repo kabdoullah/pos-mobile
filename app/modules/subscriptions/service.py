@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import set_store_context
 from app.core.exceptions import (
     ConflictError,
     NotFoundError,
@@ -39,6 +40,7 @@ from app.modules.subscriptions.schemas import (
     PaymentRequestResponse,
     PlanResponse,
     PlansResponse,
+    RecordPayment,
     SubscriptionHistoryResponse,
     SubscriptionMetrics,
     SubscriptionPeriodResponse,
@@ -77,6 +79,23 @@ class PaymentRequestReviewedError(ConflictError):
     """Demande déjà validée ou rejetée."""
 
     code = "PAYMENT_REQUEST_ALREADY_REVIEWED"
+
+
+class PaymentAlreadyRecordedError(ConflictError):
+    """Identifiant déjà utilisé par un paiement différent."""
+
+    code = "PAYMENT_ALREADY_RECORDED"
+
+
+def _check_offer(payload: PaymentRequestCreate) -> None:
+    """Refuse une formule hors vente ou un montant différent du prix serveur."""
+    spec = PLANS[Plan(payload.plan)]
+    if not spec.on_sale:
+        raise ValidationError("This plan is not available.", field="plan")
+    if payload.amount_fcfa != spec.price_fcfa:
+        raise ValidationError(
+            f"Amount must be {spec.price_fcfa} FCFA for this plan.", field="amount_fcfa"
+        )
 
 
 def _request_response(request: PaymentRequest) -> PaymentRequestResponse:
@@ -232,17 +251,10 @@ class SubscriptionService:
         proof: bytes | None,
     ) -> PaymentRequestResponse:
         """Enregistre une demande ; le montant doit être le prix serveur de la formule."""
-        spec = PLANS[Plan(payload.plan)]
-        if not spec.on_sale:
-            raise ValidationError("This plan is not available.", field="plan")
         settings = await self.repo.get_settings()
         if settings.wave_receiver_phone is None:
             raise SubscriptionsUnavailableError("Subscriptions are not available yet.")
-        price = spec.price_fcfa
-        if payload.amount_fcfa != price:
-            raise ValidationError(
-                f"Amount must be {price} FCFA for this plan.", field="amount_fcfa"
-            )
+        _check_offer(payload)
         if await self.repo.has_pending_request(store_id):
             raise PaymentRequestPendingError("A payment request is already pending.")
 
@@ -250,7 +262,7 @@ class SubscriptionService:
             store_id=store_id,
             user_id=user_id,
             plan=Plan(payload.plan).value,
-            amount_fcfa=price,
+            amount_fcfa=payload.amount_fcfa,
             sender_phone=payload.sender_phone,
             wave_reference=payload.wave_reference,
             paid_on=payload.paid_on,
@@ -262,6 +274,11 @@ class SubscriptionService:
             request.proof_content_type = image.content_type
             request.proof_sha256 = image.sha256
 
+        await self._insert_request(request)
+        return _request_response(request)
+
+    async def _insert_request(self, request: PaymentRequest) -> None:
+        """Insère [request] ; traduit les index uniques en erreurs métier."""
         try:
             async with self.db.begin_nested():
                 self.db.add(request)
@@ -275,9 +292,10 @@ class SubscriptionService:
                 ) from exc
             if "uq_payment_requests_one_pending" in str(exc.orig):
                 raise PaymentRequestPendingError("A payment request is already pending.") from exc
+            if "payment_requests_pkey" in str(exc.orig):
+                raise PaymentAlreadyRecordedError("This payment was already recorded.") from exc
             raise
         await self.db.refresh(request)
-        return _request_response(request)
 
     async def get_proof(self, request_id: UUID) -> tuple[bytes, str, str]:
         """Justificatif d'une demande visible (RLS), ou NotFoundError."""
@@ -355,6 +373,10 @@ class SubscriptionService:
         sans jamais être dans le passé. Pas de prorata.
         """
         request = await self._lock_pending(request_id)
+        return request, await self._activate(request, admin_id)
+
+    async def _activate(self, request: PaymentRequest, admin_id: UUID) -> Subscription:
+        """Marque [request] validée et crée sa période d'un mois."""
         now = datetime.now(UTC)
         plan = Plan(request.plan)
         current = await self.effective_plan(request.store_id)
@@ -377,7 +399,52 @@ class SubscriptionService:
         )
         self.db.add(subscription)
         await self.db.flush()
-        return request, subscription
+        return subscription
+
+    async def record_payment(
+        self, store_id: UUID, admin_id: UUID, payload: RecordPayment
+    ) -> tuple[PaymentRequest, Subscription | None]:
+        """Enregistre un paiement reçu sans demande du commerçant et active la formule.
+
+        La période est None si ce même paiement était déjà enregistré (envoi
+        rejoué). Une demande en attente doit être traitée elle-même : sinon le
+        même transfert pourrait activer deux mois.
+        """
+        _check_offer(payload)
+        # L'admin n'a pas de politique INSERT sur payment_requests : l'écriture
+        # passe par l'isolation de la boutique visée.
+        await set_store_context(self.db, store_id)
+        if not await self.repo.lock_store(store_id):
+            raise NotFoundError("Store not found.")
+
+        existing = await self.repo.get_request(payload.id)
+        if existing is not None:
+            same = (
+                existing.store_id == store_id
+                and existing.status == "approved"
+                and existing.plan == payload.plan.value
+                and existing.sender_phone == payload.sender_phone
+                and existing.wave_reference == payload.wave_reference
+                and existing.paid_on == payload.paid_on
+            )
+            if not same:
+                raise PaymentAlreadyRecordedError("This payment was already recorded.")
+            return existing, None
+        if await self.repo.has_pending_request(store_id):
+            raise PaymentRequestPendingError("A payment request is already pending.")
+
+        request = PaymentRequest(
+            id=payload.id,
+            store_id=store_id,
+            plan=payload.plan.value,
+            amount_fcfa=payload.amount_fcfa,
+            sender_phone=payload.sender_phone,
+            wave_reference=payload.wave_reference,
+            paid_on=payload.paid_on,
+            status="pending",
+        )
+        await self._insert_request(request)
+        return request, await self._activate(request, admin_id)
 
     async def reject(self, request_id: UUID, admin_id: UUID, reason: str) -> PaymentRequest:
         """Rejette une demande ; le commerçant pourra en soumettre une nouvelle."""
@@ -388,6 +455,19 @@ class SubscriptionService:
         request.reviewed_at = datetime.now(UTC)
         await self.db.flush()
         return request
+
+    async def admin_item(
+        self, request: PaymentRequest, reviewed_by_email: str
+    ) -> AdminPaymentRequestItem:
+        """Demande traitée, avec sa boutique et son compte (session admin)."""
+        owner = await self.store_owner(request.store_id)
+        return AdminPaymentRequestItem(
+            **_request_response(request).model_dump(),
+            store_id=request.store_id,
+            store_name=str(owner.get("store_name") or ""),
+            owner_phone=owner.get("user_phone"),
+            reviewed_by_email=reviewed_by_email,
+        )
 
     async def store_owner(self, store_id: UUID) -> dict[str, Any]:
         """Nom de la boutique et propriétaire, pour le journal admin."""

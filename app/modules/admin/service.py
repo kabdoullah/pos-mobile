@@ -35,6 +35,7 @@ from app.modules.stores.service import StoreService
 from app.modules.subscriptions.schemas import (
     AdminPaymentRequestItem,
     AdminPaymentRequestPage,
+    RecordPayment,
     SubscriptionSettingsResponse,
     SubscriptionSettingsUpdate,
 )
@@ -243,46 +244,59 @@ class AdminService:
     ) -> AdminPaymentRequestItem:
         """Valide ou rejette une demande, et le journalise dans la même transaction."""
         subscriptions = SubscriptionService(self.db)
-        admin_uuid, admin_email = await self._admin(admin_id)
+        _, admin_email = await self._admin(admin_id)
         if approve:
             request, period = await subscriptions.approve(request_id, admin_id)
             # Retour en Business : les employés suspendus reviennent aussitôt (§9.8).
             await MemberService(self.db).reconcile_plan(request.store_id)
-            note = (
-                f"{request.plan} {request.amount_fcfa} FCFA, "
-                f"ref {request.wave_reference or '-'}, "
-                f"du {period.starts_at.date().isoformat()} au {period.expires_at.date().isoformat()}"
-            )
+            note = self._approval_note(period.starts_at, period.expires_at, request.wave_reference)
         else:
             request = await subscriptions.reject(request_id, admin_id, reason or "")
-            note = f"{request.plan} {request.amount_fcfa} FCFA : {request.rejection_reason}"
-        owner = await subscriptions.store_owner(request.store_id)
+            note = f" : {request.rejection_reason}"
+        item = await subscriptions.admin_item(request, admin_email)
+        await self._log_payment(
+            item, admin_id, "payment_approved" if approve else "payment_rejected", note
+        )
+        return item
+
+    async def record_payment(
+        self, store_id: UUID, admin_id: UUID, payload: RecordPayment
+    ) -> AdminPaymentRequestItem:
+        """Paiement reçu sans demande : l'enregistre, active la formule et le journalise."""
+        subscriptions = SubscriptionService(self.db)
+        _, admin_email = await self._admin(admin_id)
+        request, period = await subscriptions.record_payment(store_id, admin_id, payload)
+        item = await subscriptions.admin_item(request, admin_email)
+        if period is None:  # envoi rejoué : déjà activé et journalisé
+            return item
+        await MemberService(self.db).reconcile_plan(store_id)
+        note = self._approval_note(period.starts_at, period.expires_at, request.wave_reference)
+        note += ", saisi au backoffice" + (f" : {payload.note}" if payload.note else "")
+        await self._log_payment(item, admin_id, "payment_approved", note)
+        return item
+
+    @staticmethod
+    def _approval_note(starts_at: datetime, expires_at: datetime, reference: str | None) -> str:
+        return (
+            f", ref {reference or '-'}, "
+            f"du {starts_at.date().isoformat()} au {expires_at.date().isoformat()}"
+        )
+
+    async def _log_payment(
+        self, item: AdminPaymentRequestItem, admin_id: UUID, action: AuditAction, note: str
+    ) -> None:
+        """Journalise la décision dans la transaction courante."""
+        admin_uuid, admin_email = await self._admin(admin_id)
+        owner = await SubscriptionService(self.db).store_owner(item.store_id)
         await self.repo.add_audit_entry(
             admin_id=admin_uuid,
             admin_email=admin_email,
-            action="payment_approved" if approve else "payment_rejected",
-            store_id=request.store_id,
-            store_name=owner.get("store_name"),
+            action=action,
+            store_id=item.store_id,
+            store_name=item.store_name,
             user_id=owner.get("user_id"),
-            user_phone=owner.get("user_phone"),
-            reason=note[:500],
-        )
-        return AdminPaymentRequestItem(
-            id=request.id,
-            plan=request.plan,
-            amount_fcfa=request.amount_fcfa,
-            sender_phone=request.sender_phone,
-            wave_reference=request.wave_reference,
-            paid_on=request.paid_on,
-            status=request.status,
-            rejection_reason=request.rejection_reason,
-            has_proof=request.proof_sha256 is not None,
-            created_at=request.created_at,
-            reviewed_at=request.reviewed_at,
-            store_id=request.store_id,
-            store_name=str(owner.get("store_name") or ""),
-            owner_phone=owner.get("user_phone"),
-            reviewed_by_email=admin_email,
+            user_phone=item.owner_phone,
+            reason=f"{item.plan.value} {item.amount_fcfa} FCFA{note}"[:500],
         )
 
     async def get_payment_proof(self, request_id: UUID) -> tuple[bytes, str, str]:

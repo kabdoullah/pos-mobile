@@ -466,6 +466,8 @@ Commerçant (`/api/v1/subscriptions`, jeton commerçant) :
 
 Admin (`/api/v1/admin`, jeton admin) : `GET /payment-requests?status=pending|approved|rejected`, `GET /payment-requests/{id}/proof`, `POST /payment-requests/{id}/approve`, `POST /payment-requests/{id}/reject` (`{"reason"}`), `GET|PUT /subscription-settings` (`wave_receiver_phone`, `wave_receiver_name`). 409 `PAYMENT_REQUEST_ALREADY_REVIEWED` sur une demande déjà traitée.
 
+Paiement reçu sans demande dans l'app : `POST /stores/{id}/payments` (`id` UUID généré par le backoffice, `plan`, `amount_fcfa`, `sender_phone`, `paid_on`, `wave_reference?`, `note?`). 201 : paiement enregistré comme validé et formule active un mois ; rejouer le même `id` renvoie le même paiement sans rien activer de plus. 409 `PAYMENT_REQUEST_PENDING` (traiter la demande en attente), `PAYMENT_ALREADY_RECORDED` (`id` déjà utilisé avec d'autres valeurs), `WAVE_REFERENCE_ALREADY_USED` ; 422 si le montant n'est pas le prix.
+
 Fonctionnalité hors formule : 403 `PLAN_REQUIRED`, `details: {"feature", "required_plan"}` (entrées-sorties de caisse, billetterie). Retour synchronisé hors formule : `rejected`, `error_code: "plan_required"`. `GET /sales` : 30 derniers jours en Découverte.
 
 ## Rate limiting
