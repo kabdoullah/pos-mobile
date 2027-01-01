@@ -175,6 +175,21 @@ class AdminPaymentRequestPage(BaseModel):
     total: int
 
 
+class RecordPayment(PaymentRequestCreate):
+    """Paiement reçu sans demande du commerçant, saisi par l'admin.
+
+    `id` est généré par le backoffice : un envoi rejoué n'active qu'un mois.
+    """
+
+    id: UUID
+    note: str | None = Field(None, max_length=300)
+
+    @field_validator("note")
+    @classmethod
+    def strip_note(cls, v: str | None) -> str | None:
+        return (v or "").strip() or None
+
+
 class RejectPaymentRequest(BaseModel):
     """Motif de rejet, montré au commerçant."""
 
