@@ -78,3 +78,11 @@ Rejetée : le client est modifiable. L'app filtre pour l'ergonomie, le serveur d
 - Les employés, les rôles et le suivi par employé existent (ADR-0019 à 0021) : `PlanSpec.on_sale` repasse à vrai pour Business.
 - Les rapports avancés et l'assistance prioritaire restent dans ses droits (`Feature.advanced_reports`, `Feature.priority_support`) mais ne figurent plus dans ses points forts (`highlights`) tant qu'ils n'existent pas, comme pour le Starter.
 - À déployer en production seulement quand l'app 1.8.1 (17) est disponible sur les deux stores et que `MEMBERS_MIN_APP_BUILD=17` est réglé (runbook, « Lancement de Business en production »).
+
+## Amendement — 1er janvier 2027 (paiement reçu sans demande)
+
+- Un commerçant peut envoyer l'argent sans soumettre la demande dans l'app. L'admin n'avait alors rien à valider. `POST /admin/stores/{id}/payments` enregistre le paiement directement comme validé et crée la période, avec les mêmes règles que la validation (prix serveur, début de période, référence Wave unique).
+- L'activation reste réservée à l'admin. `payment_requests` n'a pas de politique INSERT pour l'admin : l'écriture passe par le contexte RLS de la boutique visée, posé pour la transaction. Aucune migration.
+- L'UUID est généré par le backoffice et la ligne de la boutique est verrouillée : un envoi rejoué n'active pas un second mois.
+- Refus (409 `PAYMENT_REQUEST_PENDING`) tant qu'une demande attend : elle doit être validée ou rejetée elle-même, pour ne pas compter deux fois le même transfert.
+- Journal : action `payment_approved`, avec la mention « saisi au backoffice » et la note facultative de l'admin. `user_id` est NULL sur ces paiements.

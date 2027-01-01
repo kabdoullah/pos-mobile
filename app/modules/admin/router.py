@@ -13,6 +13,7 @@ from app.modules.admin.service import AdminService
 from app.modules.subscriptions.schemas import (
     AdminPaymentRequestItem,
     AdminPaymentRequestPage,
+    RecordPayment,
     RejectPaymentRequest,
     SubscriptionSettingsResponse,
     SubscriptionSettingsUpdate,
@@ -248,6 +249,25 @@ async def reject_payment_request(
     return await AdminService(db).review_payment_request(
         request_id, admin_id, approve=False, reason=payload.reason
     )
+
+
+@router.post(
+    "/stores/{store_id}/payments",
+    response_model=AdminPaymentRequestItem,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        status.HTTP_409_CONFLICT: {
+            "description": "PAYMENT_REQUEST_PENDING, PAYMENT_ALREADY_RECORDED ou "
+            "WAVE_REFERENCE_ALREADY_USED"
+        },
+    },
+    summary="Enregistrer un paiement reçu sans demande du commerçant",
+)
+async def record_payment(
+    store_id: UUID, payload: RecordPayment, db: AdminDbSession, admin_id: CurrentAdminId
+) -> AdminPaymentRequestItem:
+    """Active la formule pour un mois. Rejouer le même `id` n'active rien de plus."""
+    return await AdminService(db).record_payment(store_id, admin_id, payload)
 
 
 @router.get(

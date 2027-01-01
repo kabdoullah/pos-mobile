@@ -75,6 +75,13 @@ class SubscriptionRepository:
             stmt = stmt.with_for_update()
         return (await self.db.execute(stmt)).scalar_one_or_none()
 
+    async def lock_store(self, store_id: UUID) -> bool:
+        """Verrouille la boutique pour la transaction ; faux si elle n'existe pas."""
+        row = await self.db.execute(
+            text("SELECT id FROM stores WHERE id = :sid FOR UPDATE"), {"sid": store_id}
+        )
+        return row.first() is not None
+
     async def get_proof(self, request_id: UUID) -> tuple[bytes, str, str] | None:
         """Justificatif (contenu, type, sha256) d'une demande visible, ou None."""
         row = (

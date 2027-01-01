@@ -779,3 +779,191 @@ async def test_admin_metrics_count_paying_stores_by_best_plan_and_revenue(
         "payments_approved_30d": 4,
         "revenue_30d_fcfa": 8000,
     }
+
+
+# ---------------------------------------------------------------------------
+# Paiement reçu sans demande du commerçant, saisi au backoffice
+# ---------------------------------------------------------------------------
+
+
+def _received(**extra: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "id": str(uuid4()),
+        "plan": "starter",
+        "amount_fcfa": 2000,
+        "sender_phone": _SENDER,
+        "paid_on": datetime.now(UTC).date().isoformat(),
+    }
+    data.update(extra)
+    return data
+
+
+async def _record(
+    admin_client: _Admin, store_id: UUID, payload: dict[str, Any] | None = None
+) -> Any:
+    client, admin_headers = admin_client
+    return await client.post(
+        f"{_ADMIN_URL}/stores/{store_id}/payments",
+        json=payload or _received(),
+        headers=admin_headers,
+    )
+
+
+async def test_pending_request_without_proof_can_be_approved(
+    admin_client: _Admin, db_session: AsyncSession
+) -> None:
+    client, admin_headers = admin_client
+    _, _, headers = await _merchant(db_session, "sub-noproof@test.com")
+    await _configure_wave(db_session)
+    request = (await _submit(client, headers)).json()
+    assert request["has_proof"] is False
+
+    response = await client.post(
+        f"{_ADMIN_URL}/payment-requests/{request['id']}/approve", headers=admin_headers
+    )
+
+    assert response.status_code == 200, response.text
+
+
+async def test_admin_records_received_payment_and_activates_plan(
+    admin_client: _Admin, db_session: AsyncSession
+) -> None:
+    client, admin_headers = admin_client
+    _, store_id, headers = await _merchant(db_session, "sub-record@test.com")
+    payload = _received(wave_reference=" T_REC1 ", note="Dépôt vu sur Wave")
+
+    response = await _record(admin_client, store_id, payload)
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert (body["id"], body["status"], body["has_proof"]) == (payload["id"], "approved", False)
+    assert (body["amount_fcfa"], body["wave_reference"]) == (2000, "T_REC1")
+    assert (body["store_id"], body["store_name"]) == (str(store_id), "Ma boutique")
+    audit = (await client.get(f"{_ADMIN_URL}/audit-log", headers=admin_headers)).json()
+    entry = audit["items"][0]
+    assert (entry["action"], entry["store_id"]) == ("payment_approved", str(store_id))
+    assert "saisi au backoffice" in entry["reason"]
+    assert "Dépôt vu sur Wave" in entry["reason"]
+
+    await _as_merchant(db_session)
+    me = await _me(client, headers)
+    assert (me["status"], me["plan"]) == ("active", "starter")
+    starts = datetime.fromisoformat(me["starts_at"])
+    assert datetime.fromisoformat(me["expires_at"]) == add_one_month(starts)
+
+
+async def test_replayed_received_payment_activates_a_single_month(
+    admin_client: _Admin, db_session: AsyncSession
+) -> None:
+    client, admin_headers = admin_client
+    _, store_id, headers = await _merchant(db_session, "sub-record-replay@test.com")
+    payload = _received()
+
+    first = await _record(admin_client, store_id, payload)
+    again = await _record(admin_client, store_id, payload)
+    changed = await _record(admin_client, store_id, {**payload, "wave_reference": "T_OTHER"})
+
+    assert (first.status_code, again.status_code) == (201, 201), again.text
+    assert again.json()["id"] == payload["id"]
+    assert changed.status_code == 409
+    assert changed.json()["code"] == "PAYMENT_ALREADY_RECORDED"
+    audit = (await client.get(f"{_ADMIN_URL}/audit-log", headers=admin_headers)).json()
+    assert [e["action"] for e in audit["items"]].count("payment_approved") == 1
+    await _as_merchant(db_session)
+    history = (await client.get(f"{_URL}/me/history", headers=headers)).json()
+    assert len(history["periods"]) == 1
+
+
+async def test_received_payment_id_cannot_be_reused_for_another_store(
+    admin_client: _Admin, db_session: AsyncSession
+) -> None:
+    _, store_a, _ = await _merchant(db_session, "sub-record-a@test.com")
+    _, store_b, _ = await _merchant(db_session, "sub-record-b@test.com")
+    payload = _received()
+    assert (await _record(admin_client, store_a, payload)).status_code == 201
+
+    response = await _record(admin_client, store_b, payload)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "PAYMENT_ALREADY_RECORDED"
+
+
+async def test_received_payment_is_refused_while_a_request_is_pending(
+    admin_client: _Admin, db_session: AsyncSession
+) -> None:
+    client, _ = admin_client
+    _, store_id, headers = await _merchant(db_session, "sub-record-pending@test.com")
+    await _configure_wave(db_session)
+    assert (await _submit(client, headers)).status_code == 201
+
+    response = await _record(admin_client, store_id)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "PAYMENT_REQUEST_PENDING"
+
+
+async def test_received_payment_refuses_a_wave_reference_already_used(
+    admin_client: _Admin, db_session: AsyncSession
+) -> None:
+    _, store_a, _ = await _merchant(db_session, "sub-record-ref-a@test.com")
+    _, store_b, _ = await _merchant(db_session, "sub-record-ref-b@test.com")
+    first = await _record(admin_client, store_a, _received(wave_reference="T_DUP"))
+    assert first.status_code == 201, first.text
+
+    response = await _record(admin_client, store_b, _received(wave_reference="t_dup"))
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "WAVE_REFERENCE_ALREADY_USED"
+
+
+async def test_received_payment_extends_the_period_already_paid(
+    admin_client: _Admin, db_session: AsyncSession
+) -> None:
+    client, _ = admin_client
+    _, store_id, headers = await _merchant(db_session, "sub-record-renew@test.com")
+    assert (await _record(admin_client, store_id)).status_code == 201
+    assert (await _record(admin_client, store_id)).status_code == 201
+
+    await _as_merchant(db_session)
+    periods = (await client.get(f"{_URL}/me/history", headers=headers)).json()["periods"]
+
+    assert len(periods) == 2
+    assert periods[0]["starts_at"] == periods[1]["expires_at"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"amount_fcfa": 1500},
+        {"plan": "business"},
+        {"plan": "discovery"},
+        {"sender_phone": "0707070707"},
+        {"paid_on": (date.today() + timedelta(days=5)).isoformat()},
+    ],
+)
+async def test_invalid_received_payment_is_refused(
+    admin_client: _Admin, db_session: AsyncSession, change: dict[str, Any]
+) -> None:
+    _, store_id, _ = await _merchant(db_session, "sub-record-invalid@test.com")
+
+    response = await _record(admin_client, store_id, _received(**change))
+
+    assert response.status_code == 422, response.text
+
+
+async def test_received_payment_for_unknown_store_is_not_found(admin_client: _Admin) -> None:
+    response = await _record(admin_client, uuid4())
+
+    assert response.status_code == 404
+
+
+async def test_merchant_cannot_record_a_received_payment(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    _, store_id, headers = await _merchant(db_session, "sub-record-merchant@test.com")
+
+    response = await client.post(
+        f"{_ADMIN_URL}/stores/{store_id}/payments", json=_received(), headers=headers
+    )
+
+    assert response.status_code == 401
