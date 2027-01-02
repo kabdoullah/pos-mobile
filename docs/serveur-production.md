@@ -157,6 +157,13 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 - Déploiement de `abfdda4` à `21d6112` (PR #54 et #55), aucune migration (`c0c200c8fae6`). API `healthy`, `check-db-roles.sh` OK. Image précédente gardée : `pos-mobile-api:rollback-abfdda4`.
 - Formules en vente : `discovery`, `starter`, `business` (4 000 FCFA). Pour la retirer : `on_sale=False` dans `plans.py`, puis déploiement ; les périodes payées gardent leurs droits.
 
+### 2027-01-01 — paiement reçu sans demande (backoffice)
+
+- Sauvegarde préalable `manual/pos-2027-01-01T163451Z.dump.gpg`.
+- Déploiement de `b9c30cf` à `7bd1995` (PR #60 et #61), aucune migration. API `healthy`, `check-db-roles.sh` OK, aucune erreur au démarrage. Image précédente gardée : `pos-mobile-api:rollback-b9c30cf`.
+- Nouvelle route `POST /admin/stores/{id}/payments` (ADR-0017, amendement du 1er janvier 2027) : 401 sans jeton admin. Backoffice à jour sur Netlify (PR #9 de `pos-backoffice`), bouton « Enregistrer un paiement reçu » sur la fiche d'une boutique.
+- Aucun paiement enregistré par cette route au moment du déploiement.
+
 ### À faire
 
 - [x] Au déploiement de la formule Business en production : installer la ligne cron de `scripts/reconcile-plans.sh prod` dans la crontab de `deploy` (runbook, « Réconciliation horaire des formules »).
