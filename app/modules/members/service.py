@@ -432,6 +432,8 @@ class PinService:
 
         Code faux, expiré, absent ou d'un autre membre : même réponse. Après
         5 codes faux, le code est effacé (le propriétaire en génère un autre).
+        `roster_version` augmente : les appareils apprennent que l'employé a
+        un PIN et cessent de lui demander un code.
         """
         _check_strength(request.pin)
         await MemberService(self.db).reconcile_plan(store_id)
@@ -457,6 +459,7 @@ class PinService:
         self._set_pin(member, request.pin)
         member.activated_at = member.activated_at or now
         self._clear_activation(member)
+        member.roster_version = await self.repo.bump_roster_version(store_id)
         await self.repo.flush()
         await self.activity.record(
             store_id,
