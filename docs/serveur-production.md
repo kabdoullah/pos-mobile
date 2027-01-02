@@ -164,6 +164,14 @@ Le Caddy de ce compose occupe les ports 80/443 et Postgres le port local 5432 : 
 - Nouvelle route `POST /admin/stores/{id}/payments` (ADR-0017, amendement du 1er janvier 2027) : 401 sans jeton admin. Backoffice à jour sur Netlify (PR #9 de `pos-backoffice`), bouton « Enregistrer un paiement reçu » sur la fiche d'une boutique.
 - Aucun paiement enregistré par cette route au moment du déploiement.
 
+### 2027-01-02 — activation des employés annoncée aux appareils
+
+- Sauvegarde préalable `manual/pos-2027-01-02T102448Z.dump.gpg`, copie vérifiée sur B2.
+- Déploiement de `7bd1995` à `c191f9d` (PR #63 et #64), aucune migration. API `healthy`, `check-db-roles.sh` OK, aucune erreur au démarrage. Image précédente gardée : `pos-mobile-api:rollback-7bd1995`.
+- L'activation d'un employé augmente `roster_version` : il ne reste plus « à activer » sur les téléphones. Vérifié sur le staging avec l'app 1.9.0 (Android), pas rejoué en production.
+- Les employés activés avant ce déploiement peuvent rester bloqués : le propriétaire change leur nom dans « Équipe », ce qui renvoie leur fiche aux téléphones.
+- Déploiement lancé par `ssh … 'bash -s' < script` : `backup-now.sh` lit l'entrée standard et avale la suite du script. Lui donner `</dev/null`.
+
 ### À faire
 
 - [x] Au déploiement de la formule Business en production : installer la ligne cron de `scripts/reconcile-plans.sh prod` dans la crontab de `deploy` (runbook, « Réconciliation horaire des formules »).
