@@ -294,6 +294,41 @@ async def test_delta_des_membres(client: AsyncClient, db_session: AsyncSession) 
 
 
 @pytest.mark.asyncio
+async def test_activation_annoncee_aux_appareils(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Sans elle, les téléphones laissent l'employé « à activer » et lui
+    redemandent un code déjà utilisé."""
+    ctx = await _ready_owner(client, db_session)
+    body = (await _create(client, ctx, "Awa")).json()
+    member_id, code = body["member"]["id"], body["activation_code"]
+    seen = await _roster(db_session, ctx["store_id"])
+
+    refused = await _activate(client, ctx, UUID(member_id), "00000000")
+    assert _code(refused) == "ACTIVATION_INVALID"
+    assert await _roster(db_session, ctx["store_id"]) == seen  # rien n'a changé
+
+    activated = await _activate(client, ctx, UUID(member_id), code)
+    assert activated.status_code == 200, activated.text
+
+    assert await _roster(db_session, ctx["store_id"]) == seen + 1
+    changes = await client.get(
+        "/api/v1/sync/changes",
+        headers={**_bearer(ctx["access_token"]), "X-Roster-Version": str(seen)},
+    )
+    assert changes.status_code == 200, changes.text
+    roster = changes.json()["roster"]
+    assert roster["roster_version"] == seen + 1
+    assert [(m["id"], m["pin_set"]) for m in roster["members"]] == [(member_id, True)]
+    # Le téléphone de l'activation a déjà cette version du PIN : il garde la
+    # session ouverte (une version différente la terminerait).
+    assert (
+        roster["members"][0]["credential_version"]
+        == activated.json()["member"]["credential_version"]
+    )
+
+
+@pytest.mark.asyncio
 async def test_isolation(client: AsyncClient, db_session: AsyncSession) -> None:
     ctx = await _ready_owner(client, db_session)
     other = await _ready_owner(client, db_session, "other@example.com")

@@ -445,7 +445,7 @@ async def test_reinitialisation_reservee_au_proprietaire(
         },
     )
 
-    assert roster == [(2,)]  # +1 à la réinitialisation
+    assert roster == [(3,)]  # +1 à la réinitialisation, +1 à l'activation
     assert own.status_code == 422
     assert _code(by_cashier) == "PERMISSION_DENIED"
 
